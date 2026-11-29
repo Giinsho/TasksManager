@@ -1,0 +1,395 @@
+@inject IPeopleService PeopleService
+@inject IToastService Toast
+
+<div class="stack-md" data-testid="people-tab">
+    <div class="row-between">
+        <h2 class="section-title" style="margin-bottom:0;">Project team</h2>
+        <div class="row-sm">
+            <label class="checkbox-label">
+                <input type="checkbox"
+                       data-testid="people-include-left"
+                       checked="@_includeLeft"
+                       @onchange="ToggleIncludeLeftAsync" />
+                <span>Show left members</span>
+            </label>
+            <button type="button"
+                    class="btn btn-primary btn-sm"
+                    data-testid="add-member-btn"
+                    @onclick="OpenAddAsync">
+                + Add member
+            </button>
+        </div>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="card text-muted">Loading team...</div>
+    }
+    else if (_members.Count == 0)
+    {
+        <EmptyState Title="No members" Description="Add people to this project and give them a role." />
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Person</th><th>Role</th><th>Allocation</th><th>Total load</th><th>Joined</th><th>Left</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var m in _members)
+                    {
+                        var workload = _workloadsByPerson.GetValueOrDefault(m.PersonId);
+                        <tr>
+                            <td><span class="row-sm"><Avatar Name="@m.PersonName" Color="@m.PersonAvatarColor" Size="sm" /> <span>@m.PersonName <span class="text-xs text-muted">@m.PersonTitle</span></span></span></td>
+                            <td><Badge Text="@m.RoleName" Color="@ProjectUi.SafeColor(m.RoleColor)" /></td>
+                            <td>@m.AllocationPercent%</td>
+                            <td>
+                                @if (workload is not null)
+                                {
+                                    <div class="row-xs">
+                                        <span>@workload.TotalAllocationPercent% total</span>
+                                        @if (workload.IsOverAllocated)
+                                        {
+                                            <Badge Text="Over-allocated" Tone="red" />
+                                        }
+                                    </div>
+                                    <div class="text-xs text-muted">@workload.OpenTaskCount open task(s)</div>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">—</span>
+                                }
+                            </td>
+                            <td>@ProjectUi.Date(m.JoinedAt)</td>
+                            <td>@ProjectUi.Date(m.LeftAt)</td>
+                            <td>
+                                <div class="row-xs">
+                                    <button type="button"
+                                            class="btn btn-secondary btn-sm"
+                                            data-testid="@($"edit-member-{m.Id}")"
+                                            @onclick="() => OpenEditAsync(m)">
+                                        Edit
+                                    </button>
+                                    @if (m.IsActive)
+                                    {
+                                        <button type="button"
+                                                class="btn btn-ghost btn-sm"
+                                                data-testid="@($"leave-member-{m.Id}")"
+                                                @onclick="() => PromptLeave(m)">
+                                            Leave
+                                        </button>
+                                    }
+                                    <button type="button"
+                                            class="btn btn-danger btn-sm"
+                                            data-testid="@($"remove-member-{m.Id}")"
+                                            @onclick="() => PromptRemove(m)">
+                                        Remove
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+<Modal IsOpen="_formOpen"
+       IsOpenChanged="v => { if (!_saving) _formOpen = v; }"
+       Title="@(_editing is null ? "Add member" : "Edit member")"
+       Size="sm"
+       Closeable="!_saving"
+       CloseOnBackdropClick="!_saving">
+    <ChildContent>
+        <div class="stack-sm">
+            @if (_errors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert" data-testid="member-form-errors">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _errors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            @if (_editing is null)
+            {
+                var activePersonIds = _members.Where(m => m.IsActive).Select(m => m.PersonId).ToHashSet();
+                var availablePeople = _people.Where(p => !activePersonIds.Contains(p.Id)).ToList();
+                <FormField Label="Person" ForId="pm-person" Required="true">
+                    <select id="pm-person" class="select" @bind="_personId">
+                        <option value="@Guid.Empty">Select...</option>
+                        @foreach (var p in availablePeople)
+                        {
+                            <option value="@p.Id">@p.FullName</option>
+                        }
+                    </select>
+                </FormField>
+            }
+            <FormField Label="Role" ForId="pm-role" Required="true">
+                <select id="pm-role" class="select" @bind="_roleId">
+                    <option value="@Guid.Empty">Select...</option>
+                    @foreach (var r in _roles) { <option value="@r.Id">@r.Name</option> }
+                </select>
+            </FormField>
+            <FormField Label="Allocation %" ForId="pm-alloc">
+                <input id="pm-alloc" type="number" min="0" max="100" class="input" @bind="_alloc" />
+            </FormField>
+            @if (_editing is null)
+            {
+                <FormField Label="Joined date" ForId="pm-joined" Hint="Defaults to today (UTC) if left blank">
+                    <input id="pm-joined" type="date" class="input" @bind="_joinedAt" @bind:format="yyyy-MM-dd" />
+                </FormField>
+            }
+            else
+            {
+                <div class="grid-2">
+                    <FormField Label="Joined date" ForId="pm-joined" Required="true">
+                        <input id="pm-joined" type="date" class="input" @bind="_joinedAt" @bind:format="yyyy-MM-dd" />
+                    </FormField>
+                    <FormField Label="Left date" ForId="pm-left" Hint="Clear to rejoin project">
+                        <input id="pm-left" type="date" class="input" @bind="_leftAt" @bind:format="yyyy-MM-dd" />
+                    </FormField>
+                </div>
+            }
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_saving" @onclick="() => _formOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveAsync">@(_saving ? "Saving..." : "Save")</button>
+    </FooterContent>
+</Modal>
+
+<ConfirmDialog IsOpen="_confirmOpen"
+               IsOpenChanged="v => _confirmOpen = v"
+               Title="@(_confirmAction == ConfirmActionKind.Leave ? "Mark Member as Left" : "Remove Project Member")"
+               Message="@ConfirmMessage"
+               ConfirmText="@(_confirmAction == ConfirmActionKind.Leave ? "Mark as left" : "Remove")"
+               IsDanger="@(_confirmAction == ConfirmActionKind.Remove)"
+               IsBusy="_confirmBusy"
+               OnConfirm="ExecuteConfirmAsync" />
+
+@code {
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public int RefreshToken { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private enum ConfirmActionKind { Leave, Remove }
+
+    private Guid _loadedId;
+    private int _loadedRefreshToken = -1;
+    private bool _loading = true;
+    private bool _includeLeft = true;
+    private IReadOnlyList<ProjectMemberDto> _members = [];
+    private IReadOnlyList<PersonDto> _people = [];
+    private IReadOnlyList<RoleDto> _roles = [];
+    private Dictionary<Guid, PersonWorkloadDto> _workloadsByPerson = [];
+
+    private bool _formOpen;
+    private bool _saving;
+    private ProjectMemberDto? _editing;
+    private Guid _personId;
+    private Guid _roleId;
+    private int _alloc = 100;
+    private DateTime? _joinedAt;
+    private DateTime? _leftAt;
+    private List<string> _errors = [];
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private ConfirmActionKind _confirmAction;
+    private ProjectMemberDto? _confirmTarget;
+
+    private string ConfirmMessage => _confirmTarget is null
+        ? "Are you sure?"
+        : _confirmAction == ConfirmActionKind.Leave
+            ? $"Mark {_confirmTarget.PersonName} as having left this project?"
+            : $"Remove {_confirmTarget.PersonName} from this project?";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId != ProjectId || _loadedRefreshToken != RefreshToken)
+        {
+            if (_loadedId != ProjectId)
+            {
+                _loading = true;
+                _includeLeft = true;
+                _formOpen = false;
+                _editing = null;
+                _errors = [];
+                _confirmOpen = false;
+                _confirmTarget = null;
+            }
+            _loadedId = ProjectId;
+            _loadedRefreshToken = RefreshToken;
+            await ReloadAsync(notifyParent: false);
+        }
+    }
+
+    private async Task LoadLookupsAsync()
+    {
+        _roles = await PeopleService.GetRolesAsync();
+        _people = await PeopleService.GetPeopleAsync(includeInactive: false);
+        _workloadsByPerson = (await PeopleService.GetPersonWorkloadsAsync()).ToDictionary(w => w.PersonId);
+    }
+
+    private async Task ReloadAsync(bool notifyParent)
+    {
+        _members = await PeopleService.GetProjectMembersAsync(ProjectId, includeLeft: _includeLeft);
+        await LoadLookupsAsync();
+        _loading = false;
+        if (notifyParent && OnChanged.HasDelegate)
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private async Task ToggleIncludeLeftAsync(ChangeEventArgs e)
+    {
+        _includeLeft = e.Value is bool b && b;
+        await ReloadAsync(notifyParent: false);
+    }
+
+    private async Task OpenAddAsync()
+    {
+        await LoadLookupsAsync();
+        _editing = null;
+        _personId = Guid.Empty;
+        _roleId = Guid.Empty;
+        _alloc = 100;
+        _joinedAt = null;
+        _leftAt = null;
+        _errors = [];
+        _formOpen = true;
+    }
+
+    private async Task OpenEditAsync(ProjectMemberDto m)
+    {
+        await LoadLookupsAsync();
+        _editing = m;
+        _roleId = m.RoleId;
+        _alloc = m.AllocationPercent;
+        _joinedAt = m.JoinedAt.Date;
+        _leftAt = m.LeftAt?.Date;
+        _errors = [];
+        _formOpen = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving)
+        {
+            return;
+        }
+
+        _errors = [];
+        if (_editing is null && _personId == Guid.Empty)
+        {
+            _errors.Add("Person is required.");
+        }
+        if (_roleId == Guid.Empty)
+        {
+            _errors.Add("Role is required.");
+        }
+        if (_alloc is < 0 or > 100)
+        {
+            _errors.Add("Allocation must be between 0 and 100.");
+        }
+        if (_editing is not null && !_joinedAt.HasValue)
+        {
+            _errors.Add("Joined date is required.");
+        }
+        if (_errors.Count > 0)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            if (_editing is null)
+            {
+                await PeopleService.AddProjectMemberAsync(
+                    ProjectId,
+                    new AddProjectMemberRequest(_personId, _roleId, ToUtcDate(_joinedAt), _alloc));
+            }
+            else
+            {
+                await PeopleService.UpdateProjectMemberAsync(
+                    _editing.Id,
+                    new UpdateProjectMemberRequest(_roleId, _alloc, ToUtcDate(_joinedAt)!.Value, ToUtcDate(_leftAt)));
+            }
+
+            _formOpen = false;
+            Toast.ShowSuccess("Team updated");
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (DomainValidationException ex)
+        {
+            _errors = ex.Errors.Count > 0 ? ex.Errors.ToList() : [ex.Message];
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            _errors = [ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void PromptLeave(ProjectMemberDto m)
+    {
+        _confirmAction = ConfirmActionKind.Leave;
+        _confirmTarget = m;
+        _confirmOpen = true;
+    }
+
+    private void PromptRemove(ProjectMemberDto m)
+    {
+        _confirmAction = ConfirmActionKind.Remove;
+        _confirmTarget = m;
+        _confirmOpen = true;
+    }
+
+    private async Task ExecuteConfirmAsync()
+    {
+        if (_confirmBusy || _confirmTarget is null)
+        {
+            return;
+        }
+
+        _confirmBusy = true;
+        try
+        {
+            if (_confirmAction == ConfirmActionKind.Leave)
+            {
+                await PeopleService.LeaveProjectAsync(_confirmTarget.Id);
+                Toast.ShowInfo("Member left", _confirmTarget.PersonName);
+            }
+            else
+            {
+                await PeopleService.RemoveProjectMemberAsync(_confirmTarget.Id);
+                Toast.ShowSuccess("Member removed", _confirmTarget.PersonName);
+            }
+
+            _confirmOpen = false;
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            Toast.ShowError("Action failed", ex.Message);
+            _confirmOpen = false;
+            await ReloadAsync(notifyParent: true);
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+
+    private static DateTime? ToUtcDate(DateTime? value) =>
+        value.HasValue ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc) : null;
+}

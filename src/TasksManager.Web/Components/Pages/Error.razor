@@ -1,0 +1,35 @@
+@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Error — TasksManager</PageTitle>
+
+<div class="card stack-md" style="max-width: 640px; margin: 2rem auto;">
+    <h1 class="page-title text-danger">An error occurred</h1>
+    <p class="text-muted">An unexpected error occurred while processing your request.</p>
+
+    @if (ShowRequestId)
+    {
+        <p class="text-sm">
+            <strong>Request ID:</strong> <code class="mono">@RequestId</code>
+        </p>
+    }
+
+    <div class="row-sm">
+        <a class="btn btn-primary" href="/">Return to Dashboard</a>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [PersistentState]
+    public string? RequestId { get; set; }
+
+    private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
+
+    protected override void OnInitialized()
+    {
+        RequestId ??= Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+    }
+}

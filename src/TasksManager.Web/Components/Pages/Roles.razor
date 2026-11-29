@@ -1,0 +1,276 @@
+@page "/roles"
+@inject IPeopleService PeopleService
+@inject IToastService ToastService
+
+<PageTitle>Roles — TasksManager</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Roles</h1>
+        <p class="page-subtitle">Define project roles, accent colors, and view assignment counts.</p>
+    </div>
+    <button type="button" class="btn btn-primary" data-testid="new-role-btn" @onclick="OpenCreateModal">
+        + New Role
+    </button>
+</div>
+
+@if (_loading)
+{
+    <div class="card text-muted">Loading roles...</div>
+}
+else if (_roles.Count == 0)
+{
+    <EmptyState Title="No roles defined"
+                Description="Create roles to assign team members to projects."
+                ActionText="+ New Role"
+                OnAction="OpenCreateModal" />
+}
+else
+{
+    <div class="table-wrap">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Role</th>
+                    <th>Description</th>
+                    <th>Assigned Members</th>
+                    <th style="text-align: right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var role in _roles)
+                {
+                    <tr data-testid="role-row">
+                        <td>
+                            <div class="row-sm">
+                                <span class="color-dot" style="background-color: @role.Color;"></span>
+                                <span style="font-weight: 600;">@role.Name</span>
+                                <span class="mono text-xs text-muted">@role.Color</span>
+                            </div>
+                        </td>
+                        <td class="text-muted">@(string.IsNullOrWhiteSpace(role.Description) ? "—" : role.Description)</td>
+                        <td>
+                            <Badge Text="@($"{role.AssignedMemberCount} member{(role.AssignedMemberCount == 1 ? "" : "s")}")"
+                                   Tone="@(role.AssignedMemberCount > 0 ? "violet" : "neutral")" />
+                        </td>
+                        <td style="text-align: right;">
+                            <div class="row-xs" style="justify-content: flex-end;">
+                                <button type="button" class="btn btn-secondary btn-sm" @onclick="() => OpenEditModal(role)">Edit</button>
+                                <button type="button" class="btn btn-danger btn-sm" @onclick="() => PromptDelete(role)">Delete</button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<Modal IsOpen="_modalOpen"
+       IsOpenChanged="val => _modalOpen = val"
+       Title="@(_editingId.HasValue ? "Edit Role" : "Create Role")"
+       Size="sm"
+       Closeable="!_saving"
+       CloseOnBackdropClick="!_saving">
+    <ChildContent>
+        <div class="stack-md">
+            @if (_errors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _errors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <FormField Label="Role Name" ForId="role-name" Required="true">
+                <input id="role-name" class="input" maxlength="80" @bind="_name" />
+            </FormField>
+
+            <FormField Label="Color" ForId="role-color" Hint="Hex #RRGGBB">
+                <div class="row-sm">
+                    <div class="color-swatch-row">
+                        @foreach (var swatch in AccentSwatches)
+                        {
+                            <button type="button"
+                                    class="color-swatch @(string.Equals(_color, swatch, StringComparison.OrdinalIgnoreCase) ? "selected" : "")"
+                                    style="background-color: @swatch;"
+                                    aria-label="Select color @swatch"
+                                    @onclick="() => _color = swatch">
+                            </button>
+                        }
+                    </div>
+                    <input id="role-color" class="input mono" maxlength="7" style="max-width: 110px;" @bind="_color" />
+                </div>
+            </FormField>
+
+            <FormField Label="Description" ForId="role-desc">
+                <textarea id="role-desc" class="textarea" maxlength="500" @bind="_description"></textarea>
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_saving" @onclick="() => _modalOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveAsync">
+            @(_saving ? "Saving..." : (_editingId.HasValue ? "Save Changes" : "Create Role"))
+        </button>
+    </FooterContent>
+</Modal>
+
+<ConfirmDialog IsOpen="_confirmOpen"
+               IsOpenChanged="val => _confirmOpen = val"
+               Title="Delete Role"
+               Message="@($"Delete role \"{_deleteTarget?.Name}\"? Roles with assigned members cannot be deleted.")"
+               ConfirmText="Delete"
+               IsDanger="true"
+               IsBusy="_confirmBusy"
+               OnConfirm="DeleteAsync" />
+
+@code {
+    private static readonly string[] AccentSwatches =
+    [
+        "#8b5cf6",
+        "#22d3ee",
+        "#a3e635",
+        "#fbbf24",
+        "#f472b6",
+        "#f87171"
+    ];
+
+    private bool _loading = true;
+    private IReadOnlyList<RoleDto> _roles = [];
+
+    private bool _modalOpen;
+    private Guid? _editingId;
+    private string _name = string.Empty;
+    private string _color = "#8b5cf6";
+    private string? _description;
+    private List<string> _errors = [];
+    private bool _saving;
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private RoleDto? _deleteTarget;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _roles = await PeopleService.GetRolesAsync();
+        _loading = false;
+    }
+
+    private void OpenCreateModal()
+    {
+        _editingId = null;
+        _name = string.Empty;
+        _color = "#8b5cf6";
+        _description = null;
+        _errors.Clear();
+        _modalOpen = true;
+    }
+
+    private void OpenEditModal(RoleDto role)
+    {
+        _editingId = role.Id;
+        _name = role.Name;
+        _color = role.Color;
+        _description = role.Description;
+        _errors.Clear();
+        _modalOpen = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        _errors.Clear();
+        if (string.IsNullOrWhiteSpace(_name))
+        {
+            _errors.Add("Role name is required.");
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var request = new SaveRoleRequest(
+                _name.Trim(),
+                _color.Trim(),
+                string.IsNullOrWhiteSpace(_description) ? null : _description.Trim());
+
+            if (_editingId.HasValue)
+            {
+                await PeopleService.UpdateRoleAsync(_editingId.Value, request);
+                ToastService.ShowSuccess("Role updated", request.Name);
+            }
+            else
+            {
+                await PeopleService.CreateRoleAsync(request);
+                ToastService.ShowSuccess("Role created", request.Name);
+            }
+
+            _modalOpen = false;
+            await LoadAsync();
+        }
+        catch (DomainValidationException ex)
+        {
+            _errors = ex.Errors.ToList();
+        }
+        catch (DomainException ex)
+        {
+            _errors = [ex.Message];
+        }
+        catch (NotFoundException ex)
+        {
+            _errors = [ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void PromptDelete(RoleDto role)
+    {
+        _deleteTarget = role;
+        _confirmOpen = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_deleteTarget is null)
+        {
+            return;
+        }
+
+        _confirmBusy = true;
+        try
+        {
+            await PeopleService.DeleteRoleAsync(_deleteTarget.Id);
+            ToastService.ShowSuccess("Role deleted", _deleteTarget.Name);
+            _confirmOpen = false;
+            await LoadAsync();
+        }
+        catch (DomainException ex)
+        {
+            ToastService.ShowError("Cannot delete role", ex.Message);
+            _confirmOpen = false;
+        }
+        catch (NotFoundException ex)
+        {
+            ToastService.ShowError("Not found", ex.Message);
+            _confirmOpen = false;
+            await LoadAsync();
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+}

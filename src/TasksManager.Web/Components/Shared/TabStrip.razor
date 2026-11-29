@@ -1,0 +1,32 @@
+<div class="tab-strip" role="tablist">
+    @foreach (var tab in Tabs)
+    {
+        var isActive = string.Equals(tab.Key, ActiveKey, StringComparison.OrdinalIgnoreCase);
+        <button type="button"
+                role="tab"
+                aria-selected="@isActive"
+                data-tab="@tab.Key"
+                class="tab-btn @(isActive ? "active" : "")"
+                @onclick="() => SelectTabAsync(tab.Key)">
+            <span>@tab.Label</span>
+            @if (tab.Count is not null)
+            {
+                <span class="tab-count">@tab.Count</span>
+            }
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<TabItem> Tabs { get; set; } = [];
+    [Parameter] public string ActiveKey { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> ActiveKeyChanged { get; set; }
+
+    private async Task SelectTabAsync(string key)
+    {
+        if (!string.Equals(key, ActiveKey, StringComparison.OrdinalIgnoreCase) && ActiveKeyChanged.HasDelegate)
+        {
+            await ActiveKeyChanged.InvokeAsync(key);
+        }
+    }
+}

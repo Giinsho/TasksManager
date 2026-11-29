@@ -1,0 +1,152 @@
+@inject ITaskService TaskService
+
+<div class="stack-md" data-testid="timeline-tab">
+    @if (_loading)
+    {
+        <div class="card text-muted">Loading timeline...</div>
+    }
+    else
+    {
+        var datedMilestones = _timeline?.Milestones.Where(m => m.DueDate.HasValue).ToList() ?? [];
+        @if (_timeline is null || (_timeline.ScheduledTasks.Count == 0 && datedMilestones.Count == 0))
+        {
+            <EmptyState Title="Nothing scheduled" Description="Give tasks a start and due date or add dated milestones to see them on the timeline." />
+            @RenderUnscheduled()
+        }
+        else
+        {
+            var minDates = new List<DateTime>();
+            var maxDates = new List<DateTime>();
+            if (_timeline.TimelineStart.HasValue) { minDates.Add(_timeline.TimelineStart.Value.Date); }
+            if (_timeline.TimelineEnd.HasValue) { maxDates.Add(_timeline.TimelineEnd.Value.Date); }
+            foreach (var t in _timeline.ScheduledTasks)
+            {
+                minDates.Add(t.StartDate.Date);
+                maxDates.Add(t.DueDate.Date);
+            }
+            foreach (var m in datedMilestones)
+            {
+                var d = m.DueDate!.Value.Date;
+                minDates.Add(d);
+                maxDates.Add(d);
+            }
+
+            var start = minDates.Min();
+            var end = maxDates.Max().AddDays(1);
+            var totalDays = Math.Max(1d, (end - start).TotalDays);
+            var step = Math.Max(1, (int)Math.Ceiling(totalDays / 8.0));
+
+            <div class="card gantt">
+                <div class="gantt-inner">
+                    <div class="gantt-head">
+                        @for (var d = 0d; d < totalDays; d += step)
+                        {
+                            <span class="gantt-tick" style="left: @Pct(d, totalDays)%;">@start.AddDays(d).ToString("MMM d")</span>
+                        }
+                    </div>
+                    @foreach (var t in _timeline.ScheduledTasks.OrderBy(t => t.StartDate))
+                    {
+                        var left = Pct((t.StartDate.Date - start).TotalDays, totalDays);
+                        var width = Math.Max(1.2d, Math.Max(1d, (t.DueDate.Date - t.StartDate.Date).TotalDays + 1) / totalDays * 100d).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                        <div class="gantt-row">
+                            <div class="gantt-label" title="@t.Title" @onclick="() => Open(t.Id)">@t.Title</div>
+                            <div class="gantt-track">
+                                <button type="button" class="gantt-bar @(t.IsOverdue ? "overdue" : "")"
+                                        style="left: @left%; width: @width%; background-color: @ProjectUi.SafeColor(t.StageColor);"
+                                        title="@t.Title (@ProjectUi.Date(t.StartDate) → @ProjectUi.Date(t.DueDate))"
+                                        @onclick="() => Open(t.Id)">@(t.AssigneeName ?? t.Title)</button>
+                            </div>
+                        </div>
+                    }
+                    @foreach (var m in datedMilestones)
+                    {
+                        var left = Pct((m.DueDate!.Value.Date - start).TotalDays, totalDays);
+                        <div class="gantt-row">
+                            <div class="gantt-label">◆ @m.Name</div>
+                            <div class="gantt-track"><span class="gantt-milestone" style="left: @left%;" title="@m.Name — @ProjectUi.Date(m.DueDate)"></span></div>
+                        </div>
+                    }
+                    @{
+                        var today = (DateTime.UtcNow.Date - start).TotalDays;
+                    }
+                    @if (today >= 0 && today <= totalDays)
+                    {
+                        <div style="position:absolute; top:0; bottom:0; left:220px; right:0; pointer-events:none;">
+                            <div class="gantt-today" style="left: @Pct(today, totalDays)%;" title="Today"></div>
+                        </div>
+                    }
+                </div>
+            </div>
+            @RenderUnscheduled()
+        }
+    }
+</div>
+
+<TaskDrawer IsOpen="_drawerOpen" IsOpenChanged="v => _drawerOpen = v" TaskId="_selectedId" ProjectId="ProjectId" OnChanged="HandleDrawerChangedAsync" />
+
+@code {
+    [Parameter, EditorRequired] public Guid ProjectId { get; set; }
+    [Parameter] public int RefreshToken { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private Guid _loadedId;
+    private int _loadedRefreshToken = -1;
+    private bool _loading = true;
+    private ProjectTimelineDto? _timeline;
+    private bool _drawerOpen;
+    private Guid? _selectedId;
+
+    private RenderFragment RenderUnscheduled() => __builder =>
+    {
+        if (_timeline is { UnscheduledTasks.Count: > 0 })
+        {
+            <div class="card stack-sm">
+                <h3 class="section-title" style="margin-bottom:0;">Unscheduled (@_timeline.UnscheduledTasks.Count)</h3>
+                @foreach (var t in _timeline.UnscheduledTasks)
+                {
+                    <div class="row-between card-raised" style="cursor:pointer;" @onclick="() => Open(t.Id)">
+                        <span>@t.Title</span>
+                        <Badge Text="@t.StageName" Color="@ProjectUi.SafeColor(t.StageColor)" />
+                    </div>
+                }
+            </div>
+        }
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId != ProjectId || _loadedRefreshToken != RefreshToken)
+        {
+            if (_loadedId != ProjectId)
+            {
+                _loading = true;
+                _drawerOpen = false;
+                _selectedId = null;
+            }
+            _loadedId = ProjectId;
+            _loadedRefreshToken = RefreshToken;
+            await ReloadAsync(notifyParent: false);
+        }
+    }
+
+    private async Task ReloadAsync(bool notifyParent)
+    {
+        _timeline = await TaskService.GetTimelineAsync(ProjectId);
+        _loading = false;
+        if (notifyParent)
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private Task HandleDrawerChangedAsync() => ReloadAsync(notifyParent: true);
+
+    private static string Pct(double days, double total) =>
+        (Math.Clamp(days / total * 100d, 0d, 100d)).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+    private void Open(Guid id)
+    {
+        _selectedId = id;
+        _drawerOpen = true;
+    }
+}

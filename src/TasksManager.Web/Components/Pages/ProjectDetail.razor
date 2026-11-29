@@ -1,0 +1,608 @@
+@page "/projects/{Id:guid}"
+@inject IProjectService ProjectService
+@inject IWorkflowService WorkflowService
+@inject IToastService ToastService
+@inject NavigationManager NavigationManager
+@using TasksManager.Web.Components.ProjectTabs
+
+<PageTitle>@(_project?.Name ?? "Project") — TasksManager</PageTitle>
+
+@if (_loading)
+{
+    <div class="card text-muted">Loading project...</div>
+}
+else if (_project is null)
+{
+    <EmptyState Title="Project not found"
+                Description="The requested project does not exist or has been deleted."
+                ActionText="Back to Projects"
+                OnAction='() => NavigationManager.NavigateTo("/projects")' />
+}
+else
+{
+    <div class="card stack-md" style="margin-bottom: 1.25rem;">
+        <div class="card-accent-stripe" style="background-color: @ProjectUi.SafeColor(_project.Color); margin-bottom: 0;"></div>
+
+        <div class="page-header" style="margin-bottom: 0;">
+            <div>
+                <div class="row-sm" style="margin-bottom: 0.35rem;">
+                    <span class="mono text-sm text-muted">@_project.Key</span>
+                    <Badge Text="@_project.Status.ToString()" Tone="@GetStatusTone(_project.Status)" />
+                    <Badge Text="@_project.WorkflowName" Tone="violet" Variant="outline" />
+                </div>
+                <h1 class="page-title">@_project.Name</h1>
+                @if (!string.IsNullOrWhiteSpace(_project.Description))
+                {
+                    <p class="page-subtitle">@_project.Description</p>
+                }
+            </div>
+            <div class="row-sm">
+                <a class="btn btn-secondary btn-sm" href="/projects">← Projects</a>
+                <button type="button" class="btn btn-primary btn-sm" data-testid="edit-project-btn" @onclick="OpenEditModalAsync">Edit Project</button>
+                @if (_project.Status == ProjectStatus.Archived)
+                {
+                    <button type="button" class="btn btn-secondary btn-sm" data-testid="restore-project-btn" @onclick="PromptRestore">Restore</button>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-secondary btn-sm" data-testid="archive-project-btn" @onclick="PromptArchive">Archive</button>
+                }
+            </div>
+        </div>
+
+        <div class="row-md text-xs text-muted">
+            <span>Start: @(_project.StartDate?.ToString("yyyy-MM-dd") ?? "Not set")</span>
+            <span>Due: @(_project.DueDate?.ToString("yyyy-MM-dd") ?? "Not set")</span>
+            <span>Updated: @_project.UpdatedAt.ToString("yyyy-MM-dd HH:mm") UTC</span>
+        </div>
+    </div>
+
+    <TabStrip Tabs="_tabs" ActiveKey="@_activeTab" ActiveKeyChanged="HandleTabChanged" />
+
+    @if (_activeTab == "overview" && _overview is not null)
+    {
+        <div class="stack-md">
+            <div class="kpi-grid">
+                <div class="metric-card">
+                    <span class="metric-label">Completion</span>
+                    <span class="metric-value">@_overview.ProgressPercent%</span>
+                    <span class="metric-sub">@_overview.DoneCount / @_overview.TotalTaskCount tasks done</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-label">Overdue Tasks</span>
+                    <span class="metric-value @(_overview.OverdueTaskCount > 0 ? "text-danger" : "text-success")">@_overview.OverdueTaskCount</span>
+                    <span class="metric-sub">@_overview.InProgressCount in progress · @_overview.TodoCount to do</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-label">Hours (Logged / Est.)</span>
+                    <span class="metric-value">@_overview.TotalLoggedHours.ToString("0.#")h</span>
+                    <span class="metric-sub">of @_overview.TotalEstimatedHours.ToString("0.#")h estimated</span>
+                </div>
+                <div class="metric-card">
+                    <span class="metric-label">Quality &amp; Team</span>
+                    <span class="metric-value">@_overview.ActiveMemberCount members</span>
+                    <span class="metric-sub">@_overview.PassingTestCount / @_overview.TotalTestCount tests passing · @_overview.OpenIssueCount open issues</span>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <div class="card stack-sm">
+                    <h2 class="section-title" style="margin-bottom: 0;">Stage Breakdown</h2>
+                    @foreach (var stage in _overview.StageBreakdown.OrderBy(s => s.Order))
+                    {
+                        <div class="row-between card-raised">
+                            <div class="row-sm">
+                                <span class="color-dot" style="background-color: @ProjectUi.SafeColor(stage.Color);"></span>
+                                <span>@stage.StageName</span>
+                                <Badge Text="@stage.Category.ToString()" Tone="neutral" />
+                            </div>
+                            <span class="text-sm text-muted">
+                                @stage.TaskCount task(s) @(stage.WipLimit.HasValue ? $"/ WIP {stage.WipLimit}" : "")
+                            </span>
+                        </div>
+                    }
+                </div>
+
+                <div class="card stack-sm">
+                    <div class="row-between">
+                        <h2 class="section-title" style="margin-bottom: 0;">Milestones</h2>
+                        <button type="button" class="btn btn-primary btn-sm" data-testid="new-milestone-btn" @onclick="OpenNewMilestoneModal">+ New Milestone</button>
+                    </div>
+                    @if (_overview.Milestones.Count == 0)
+                    {
+                        <EmptyState Title="No milestones" Description="Milestones for this project will appear here." />
+                    }
+                    else
+                    {
+                        @foreach (var ms in _overview.Milestones)
+                        {
+                            <div class="row-between card-raised" data-testid="@($"milestone-row-{ms.Id}")">
+                                <div>
+                                    <div style="font-weight: 600;">@ms.Name</div>
+                                    @if (!string.IsNullOrWhiteSpace(ms.Description))
+                                    {
+                                        <div class="text-xs text-muted">@ms.Description</div>
+                                    }
+                                    <div class="text-xs text-muted">
+                                        Due: @(ms.DueDate?.ToString("yyyy-MM-dd") ?? "No date") · @ms.CompletedTaskCount / @ms.TaskCount tasks
+                                    </div>
+                                </div>
+                                <div class="row-xs">
+                                    <Badge Text="@(ms.IsCompleted ? "Completed" : "Open")" Tone="@(ms.IsCompleted ? "lime" : "cyan")" />
+                                    <button type="button" class="btn btn-secondary btn-sm"
+                                            data-testid="@($"toggle-milestone-{ms.Id}")"
+                                            disabled="@_milestoneActionBusy"
+                                            @onclick="() => ToggleMilestoneCompletedAsync(ms)">
+                                        @(ms.IsCompleted ? "Reopen" : "Complete")
+                                    </button>
+                                    <button type="button" class="btn btn-secondary btn-sm"
+                                            data-testid="@($"edit-milestone-{ms.Id}")"
+                                            disabled="@_milestoneActionBusy"
+                                            @onclick="() => OpenEditMilestoneModal(ms)">
+                                        Edit
+                                    </button>
+                                    <button type="button" class="btn btn-danger btn-sm"
+                                            data-testid="@($"delete-milestone-{ms.Id}")"
+                                            disabled="@_milestoneActionBusy"
+                                            @onclick="() => PromptDeleteMilestone(ms)">
+                                        Delete
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+    }
+    else if (_activeTab == "tasks") { <TasksTab ProjectId="Id" RefreshToken="_refreshToken" InitialView="@_tasksInitialView" OnChanged="RefreshOverviewAsync" /> }
+    else if (_activeTab == "timeline") { <TimelineTab ProjectId="Id" RefreshToken="_refreshToken" OnChanged="RefreshOverviewAsync" /> }
+    else if (_activeTab == "people") { <PeopleTab ProjectId="Id" RefreshToken="_refreshToken" OnChanged="RefreshOverviewAsync" /> }
+    else if (_activeTab == "resources") { <ResourcesTab ProjectId="Id" RefreshToken="_refreshToken" OnChanged="RefreshOverviewAsync" /> }
+    else if (_activeTab == "workflow") { <WorkflowTab WorkflowId="_project.WorkflowId" ProjectId="Id" RefreshToken="_refreshToken" OnChanged="RefreshOverviewAsync" /> }
+    else if (_activeTab == "repos") { <ReposTab ProjectId="Id" RefreshToken="_refreshToken" /> }
+    else if (_activeTab == "tests") { <TestsTab ProjectId="Id" RefreshToken="_refreshToken" OnChanged="RefreshOverviewAsync" /> }
+    else if (_activeTab == "issues") { <IssuesTab ProjectId="Id" RefreshToken="_refreshToken" OnChanged="RefreshOverviewAsync" /> }
+    else if (_activeTab == "history") { <HistoryTab ProjectId="Id" RefreshToken="_refreshToken" /> }
+
+    <ProjectStyles />
+
+    <ProjectFormModal IsOpen="_editOpen"
+                      IsOpenChanged="val => _editOpen = val"
+                      EditingProject="_project"
+                      Workflows="_workflows"
+                      OnSaved="HandleProjectEditedAsync" />
+
+    <Modal IsOpen="_milestoneModalOpen"
+           IsOpenChanged="val => _milestoneModalOpen = val"
+           Title="@(_editingMilestone is null ? "New Milestone" : "Edit Milestone")"
+           Size="md"
+           Closeable="!_milestoneSaving"
+           CloseOnBackdropClick="!_milestoneSaving">
+        <ChildContent>
+            <div class="stack-sm">
+                @if (!string.IsNullOrWhiteSpace(_milestoneError))
+                {
+                    <div class="alert-banner alert-error" data-testid="milestone-form-error">@_milestoneError</div>
+                }
+                <FormField Label="Name" ForId="ms-name" Required="true">
+                    <input id="ms-name" class="input" maxlength="120" @bind="_msName" @bind:event="oninput" />
+                </FormField>
+                <FormField Label="Due date" ForId="ms-due">
+                    <input id="ms-due" type="date" class="input" @bind="_msDueDate" @bind:format="yyyy-MM-dd" />
+                </FormField>
+                <FormField Label="Description" ForId="ms-desc">
+                    <textarea id="ms-desc" class="textarea" rows="3" maxlength="1000" @bind="_msDescription"></textarea>
+                </FormField>
+                <label class="checkbox-label">
+                    <input id="ms-completed" type="checkbox" @bind="_msIsCompleted" />
+                    <span>Mark as completed</span>
+                </label>
+            </div>
+        </ChildContent>
+        <FooterContent>
+            <button type="button" class="btn btn-secondary" disabled="@_milestoneSaving" @onclick="() => _milestoneModalOpen = false">Cancel</button>
+            <button type="button" class="btn btn-primary" data-testid="save-milestone-btn" disabled="@_milestoneSaving" @onclick="SaveMilestoneAsync">
+                @(_editingMilestone is null ? "Create Milestone" : "Save Milestone")
+            </button>
+        </FooterContent>
+    </Modal>
+
+    <ConfirmDialog IsOpen="_confirmOpen"
+                   IsOpenChanged="val => _confirmOpen = val"
+                   Title="@_confirmTitle"
+                   Message="@_confirmMessage"
+                   ConfirmText="@_confirmButtonText"
+                   IsDanger="_confirmDanger"
+                   IsBusy="_confirmBusy"
+                   OnConfirm="ExecuteConfirmAsync" />
+}
+
+@code {
+    private enum ConfirmActionKind
+    {
+        ArchiveProject,
+        RestoreProject,
+        DeleteMilestone
+    }
+
+    private static readonly IReadOnlyList<TabItem> DefaultTabs =
+    [
+        new("overview", "Overview"),
+        new("tasks", "Tasks"),
+        new("timeline", "Timeline"),
+        new("people", "People"),
+        new("resources", "Resources"),
+        new("workflow", "Workflow"),
+        new("repos", "Repos & Info"),
+        new("tests", "Tests"),
+        new("issues", "Issues"),
+        new("history", "History")
+    ];
+
+    [Parameter] public Guid Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? Tab { get; set; }
+
+    [CascadingParameter(Name = "WorkspaceVersion")]
+    public int WorkspaceVersion { get; set; }
+
+    private Guid _loadedId;
+    private int _loadedVersion = -1;
+    private int _refreshToken;
+    private bool _loading = true;
+    private ProjectDetailDto? _project;
+    private ProjectOverviewDto? _overview;
+    private IReadOnlyList<TabItem> _tabs = DefaultTabs;
+    private string _activeTab = "overview";
+    private string _tasksInitialView = "board";
+
+    private bool _editOpen;
+    private IReadOnlyList<WorkflowSummaryDto> _workflows = [];
+
+    private bool _milestoneModalOpen;
+    private bool _milestoneSaving;
+    private bool _milestoneActionBusy;
+    private MilestoneDto? _editingMilestone;
+    private string _msName = string.Empty;
+    private string? _msDescription;
+    private DateTime? _msDueDate;
+    private bool _msIsCompleted;
+    private string? _milestoneError;
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private ConfirmActionKind _confirmAction;
+    private MilestoneDto? _confirmMilestone;
+    private string _confirmTitle = string.Empty;
+    private string _confirmMessage = string.Empty;
+    private string _confirmButtonText = "Confirm";
+    private bool _confirmDanger;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        SyncActiveTab();
+
+        if (_loadedId != Id || _loadedVersion != WorkspaceVersion)
+        {
+            var idChanged = _loadedId != Id;
+            var versionChanged = !idChanged && _loadedVersion != WorkspaceVersion;
+            if (idChanged)
+            {
+                _editOpen = false;
+                _milestoneModalOpen = false;
+                _confirmOpen = false;
+                _milestoneError = null;
+                _editingMilestone = null;
+                _confirmMilestone = null;
+            }
+
+            var shouldShowLoading = _project is null || idChanged;
+            _loadedId = Id;
+            _loadedVersion = WorkspaceVersion;
+            await LoadProjectAsync(showLoading: shouldShowLoading);
+            if (versionChanged)
+            {
+                _refreshToken++;
+            }
+        }
+    }
+
+    private void SyncActiveTab()
+    {
+        var candidate = string.IsNullOrWhiteSpace(Tab) ? "overview" : Tab.Trim().ToLowerInvariant();
+        switch (candidate)
+        {
+            case "board":
+                _activeTab = "tasks";
+                _tasksInitialView = "board";
+                break;
+            case "list":
+                _activeTab = "tasks";
+                _tasksInitialView = "list";
+                break;
+            case "team":
+                _activeTab = "people";
+                break;
+            default:
+                _activeTab = _tabs.Any(t => t.Key == candidate) ? candidate : "overview";
+                if (_activeTab == "tasks")
+                {
+                    _tasksInitialView = "board";
+                }
+                break;
+        }
+    }
+
+    private async Task LoadProjectAsync(bool showLoading = false)
+    {
+        if (showLoading)
+        {
+            _loading = true;
+        }
+        _project = await ProjectService.GetProjectByIdAsync(Id);
+        if (_project is not null)
+        {
+            _overview = await ProjectService.GetProjectOverviewAsync(Id);
+            if (_overview is not null)
+            {
+                _tabs =
+                [
+                    new("overview", "Overview"),
+                    new("tasks", "Tasks", _overview.TotalTaskCount),
+                    new("timeline", "Timeline"),
+                    new("people", "People", _overview.ActiveMemberCount),
+                    new("resources", "Resources"),
+                    new("workflow", "Workflow"),
+                    new("repos", "Repos & Info"),
+                    new("tests", "Tests", _overview.TotalTestCount),
+                    new("issues", "Issues", _overview.OpenIssueCount),
+                    new("history", "History")
+                ];
+            }
+        }
+        else
+        {
+            _overview = null;
+        }
+        _loading = false;
+    }
+
+    private async Task RefreshOverviewAsync()
+    {
+        _project = await ProjectService.GetProjectByIdAsync(Id);
+        if (_project is not null)
+        {
+            _overview = await ProjectService.GetProjectOverviewAsync(Id);
+            if (_overview is not null)
+            {
+                _tabs = _tabs.Select(t => t.Key switch
+                {
+                    "tasks" => t with { Count = _overview.TotalTaskCount },
+                    "people" => t with { Count = _overview.ActiveMemberCount },
+                    "tests" => t with { Count = _overview.TotalTestCount },
+                    "issues" => t with { Count = _overview.OpenIssueCount },
+                    _ => t
+                }).ToList();
+            }
+        }
+        else
+        {
+            _overview = null;
+        }
+    }
+
+    private void HandleTabChanged(string key)
+    {
+        _activeTab = key;
+        if (key == "tasks")
+        {
+            _tasksInitialView = "board";
+        }
+        NavigationManager.NavigateTo($"/projects/{Id}?tab={key}", replace: true);
+    }
+
+    private async Task OpenEditModalAsync()
+    {
+        _workflows = await WorkflowService.GetWorkflowsAsync();
+        _editOpen = true;
+    }
+
+    private async Task HandleProjectEditedAsync(ProjectDetailDto _)
+    {
+        await LoadProjectAsync(showLoading: false);
+        _refreshToken++;
+    }
+
+    private void PromptArchive()
+    {
+        if (_project is null) { return; }
+        _confirmAction = ConfirmActionKind.ArchiveProject;
+        _confirmMilestone = null;
+        _confirmTitle = $"Archive {_project.Key}";
+        _confirmMessage = $"Archive project \"{_project.Name}\"? It will be hidden from active views until restored.";
+        _confirmButtonText = "Archive";
+        _confirmDanger = false;
+        _confirmOpen = true;
+    }
+
+    private void PromptRestore()
+    {
+        if (_project is null) { return; }
+        _confirmAction = ConfirmActionKind.RestoreProject;
+        _confirmMilestone = null;
+        _confirmTitle = $"Restore {_project.Key}";
+        _confirmMessage = $"Restore project \"{_project.Name}\" to Active status?";
+        _confirmButtonText = "Restore";
+        _confirmDanger = false;
+        _confirmOpen = true;
+    }
+
+    private void OpenNewMilestoneModal()
+    {
+        _editingMilestone = null;
+        _msName = string.Empty;
+        _msDescription = null;
+        _msDueDate = null;
+        _msIsCompleted = false;
+        _milestoneError = null;
+        _milestoneModalOpen = true;
+    }
+
+    private void OpenEditMilestoneModal(MilestoneDto ms)
+    {
+        _editingMilestone = ms;
+        _msName = ms.Name;
+        _msDescription = ms.Description;
+        _msDueDate = ms.DueDate;
+        _msIsCompleted = ms.IsCompleted;
+        _milestoneError = null;
+        _milestoneModalOpen = true;
+    }
+
+    private async Task SaveMilestoneAsync()
+    {
+        if (_milestoneSaving) { return; }
+        if (string.IsNullOrWhiteSpace(_msName))
+        {
+            _milestoneError = "Milestone name is required.";
+            return;
+        }
+
+        _milestoneSaving = true;
+        _milestoneError = null;
+        try
+        {
+            var dueUtc = ToUtcDate(_msDueDate);
+            var req = new SaveMilestoneRequest(
+                _msName.Trim(),
+                string.IsNullOrWhiteSpace(_msDescription) ? null : _msDescription.Trim(),
+                dueUtc,
+                _msIsCompleted);
+
+            if (_editingMilestone is null)
+            {
+                var created = await ProjectService.CreateMilestoneAsync(Id, req);
+                ToastService.ShowSuccess("Milestone created", created.Name);
+            }
+            else
+            {
+                var updated = await ProjectService.UpdateMilestoneAsync(_editingMilestone.Id, req);
+                ToastService.ShowSuccess("Milestone updated", updated.Name);
+            }
+
+            _milestoneModalOpen = false;
+            await RefreshOverviewAsync();
+            _refreshToken++;
+        }
+        catch (DomainValidationException ex)
+        {
+            _milestoneError = ex.Errors.Count > 0 ? string.Join(" ", ex.Errors) : ex.Message;
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            _milestoneError = ex.Message;
+        }
+        finally
+        {
+            _milestoneSaving = false;
+        }
+    }
+
+    private async Task ToggleMilestoneCompletedAsync(MilestoneDto ms)
+    {
+        if (_milestoneActionBusy) { return; }
+        _milestoneActionBusy = true;
+        try
+        {
+            var nextCompleted = !ms.IsCompleted;
+            await ProjectService.UpdateMilestoneAsync(
+                ms.Id,
+                new SaveMilestoneRequest(ms.Name, ms.Description, ms.DueDate, nextCompleted));
+            ToastService.ShowSuccess(nextCompleted ? "Milestone completed" : "Milestone reopened", ms.Name);
+            await RefreshOverviewAsync();
+            _refreshToken++;
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            ToastService.ShowError("Action failed", ex.Message);
+        }
+        finally
+        {
+            _milestoneActionBusy = false;
+        }
+    }
+
+    private void PromptDeleteMilestone(MilestoneDto ms)
+    {
+        _confirmAction = ConfirmActionKind.DeleteMilestone;
+        _confirmMilestone = ms;
+        _confirmTitle = "Delete Milestone";
+        _confirmMessage = $"Delete milestone \"{ms.Name}\"? Tasks linked to this milestone will keep existing without a milestone.";
+        _confirmButtonText = "Delete";
+        _confirmDanger = true;
+        _confirmOpen = true;
+    }
+
+    private async Task ExecuteConfirmAsync()
+    {
+        if (_confirmBusy) { return; }
+        _confirmBusy = true;
+        try
+        {
+            switch (_confirmAction)
+            {
+                case ConfirmActionKind.ArchiveProject:
+                    await ProjectService.ArchiveProjectAsync(Id);
+                    ToastService.ShowInfo("Project archived", _project?.Name);
+                    await LoadProjectAsync(showLoading: false);
+                    _refreshToken++;
+                    break;
+                case ConfirmActionKind.RestoreProject:
+                    await ProjectService.RestoreProjectAsync(Id, ProjectStatus.Active);
+                    ToastService.ShowSuccess("Project restored", _project?.Name);
+                    await LoadProjectAsync(showLoading: false);
+                    _refreshToken++;
+                    break;
+                case ConfirmActionKind.DeleteMilestone when _confirmMilestone is not null:
+                    await ProjectService.DeleteMilestoneAsync(_confirmMilestone.Id);
+                    ToastService.ShowSuccess("Milestone deleted", _confirmMilestone.Name);
+                    await RefreshOverviewAsync();
+                    _refreshToken++;
+                    break;
+            }
+
+            _confirmOpen = false;
+        }
+        catch (NotFoundException ex)
+        {
+            _confirmOpen = false;
+            ToastService.ShowError("Action failed", ex.Message);
+            await LoadProjectAsync(showLoading: false);
+            _refreshToken++;
+        }
+        catch (DomainException ex)
+        {
+            _confirmOpen = false;
+            ToastService.ShowError("Action failed", ex.Message);
+            await RefreshOverviewAsync();
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+
+    private static DateTime? ToUtcDate(DateTime? value) =>
+        value.HasValue ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc) : null;
+
+    private static string GetStatusTone(ProjectStatus status) => status switch
+    {
+        ProjectStatus.Active => "lime",
+        ProjectStatus.Planning => "cyan",
+        ProjectStatus.OnHold => "amber",
+        ProjectStatus.Completed => "violet",
+        _ => "neutral"
+    };
+}

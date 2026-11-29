@@ -1,0 +1,525 @@
+@page "/issues"
+@inject IQualityService QualityService
+@inject IProjectService ProjectService
+@inject ITaskService TaskService
+@inject IToastService ToastService
+
+<PageTitle>Issues — TasksManager</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Issues</h1>
+        <p class="page-subtitle">Global cross-project issue tracker for errors, warnings, and incidents.</p>
+    </div>
+    <button type="button" class="btn btn-primary" data-testid="new-issue-btn" @onclick="OpenCreateModalAsync">
+        + Log Issue
+    </button>
+</div>
+
+<div class="filter-bar">
+    <div class="filter-bar-grow">
+        <FormField Label="Search" ForId="issue-search">
+            <input id="issue-search"
+                   type="search"
+                   class="input"
+                   placeholder="Search title, details, or source..."
+                   value="@_search"
+                   @oninput="HandleSearchChangedAsync" />
+        </FormField>
+    </div>
+
+    <div style="min-width: 170px;">
+        <FormField Label="Project" ForId="issue-project-filter">
+            <select id="issue-project-filter" class="select" value="@_projectFilterString" @onchange="HandleProjectFilterChangedAsync">
+                <option value="">All projects</option>
+                @foreach (var proj in _projects)
+                {
+                    <option value="@proj.Id">@proj.Key — @proj.Name</option>
+                }
+            </select>
+        </FormField>
+    </div>
+
+    <div style="min-width: 140px;">
+        <FormField Label="Severity" ForId="issue-severity-filter">
+            <select id="issue-severity-filter" class="select" value="@_severityFilterString" @onchange="HandleSeverityFilterChangedAsync">
+                <option value="">All severities</option>
+                @foreach (var sev in Enum.GetValues<IssueSeverity>())
+                {
+                    <option value="@sev">@sev</option>
+                }
+            </select>
+        </FormField>
+    </div>
+
+    <div style="min-width: 140px;">
+        <FormField Label="Status" ForId="issue-status-filter">
+            <select id="issue-status-filter" class="select" value="@_statusFilterString" @onchange="HandleStatusFilterChangedAsync">
+                <option value="">All statuses</option>
+                @foreach (var st in Enum.GetValues<IssueStatus>())
+                {
+                    <option value="@st">@st</option>
+                }
+            </select>
+        </FormField>
+    </div>
+
+    <div style="padding-bottom: 0.45rem;">
+        <label class="checkbox-label">
+            <input type="checkbox" checked="@_includeArchived" @onchange="HandleArchivedChangedAsync" />
+            <span>Include archived projects</span>
+        </label>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="card text-muted">Loading issues...</div>
+}
+else if (_issues.Count == 0)
+{
+    <EmptyState Title="No matching issues"
+                Description="Adjust filters or log a new issue."
+                ActionText="+ Log Issue"
+                OnAction="OpenCreateModalAsync" />
+}
+else
+{
+    <div class="table-wrap">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Severity</th>
+                    <th>Status</th>
+                    <th>Project</th>
+                    <th>Title &amp; Details</th>
+                    <th>Source / Task</th>
+                    <th>Created</th>
+                    <th style="text-align: right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var issue in _issues)
+                {
+                    <tr data-testid="issue-row">
+                        <td>
+                            <Badge Text="@issue.Severity.ToString()"
+                                   Tone="@GetSeverityTone(issue.Severity)"
+                                   Variant="@(issue.Severity == IssueSeverity.Critical ? "solid" : "subtle")" />
+                        </td>
+                        <td>
+                            <Badge Text="@issue.Status.ToString()" Tone="@GetStatusTone(issue.Status)" />
+                        </td>
+                        <td>
+                            <a href="/projects/@issue.ProjectId?tab=issues">
+                                <Badge Text="@issue.ProjectKey" Color="@issue.ProjectColor" />
+                            </a>
+                        </td>
+                        <td>
+                            <div style="font-weight: 600;">@issue.Title</div>
+                            @if (!string.IsNullOrWhiteSpace(issue.Details))
+                            {
+                                <div class="text-xs text-muted">@issue.Details</div>
+                            }
+                        </td>
+                        <td class="text-xs text-muted">
+                            <div>@(string.IsNullOrWhiteSpace(issue.Source) ? "—" : issue.Source)</div>
+                            @if (!string.IsNullOrWhiteSpace(issue.TaskTitle))
+                            {
+                                <div>Task: @issue.TaskTitle</div>
+                            }
+                        </td>
+                        <td class="text-xs text-muted">
+                            <div>@issue.CreatedAt.ToString("yyyy-MM-dd")</div>
+                            @if (issue.ResolvedAt.HasValue)
+                            {
+                                <div class="text-success">Resolved @issue.ResolvedAt.Value.ToString("yyyy-MM-dd")</div>
+                            }
+                        </td>
+                        <td style="text-align: right;">
+                            <div class="row-xs" style="justify-content: flex-end;">
+                                @if (issue.Status == IssueStatus.Open)
+                                {
+                                    <button type="button" class="btn btn-secondary btn-sm" @onclick="() => ChangeStatusAsync(issue.Id, IssueStatus.Acknowledged)">
+                                        Acknowledge
+                                    </button>
+                                }
+                                @if (issue.Status != IssueStatus.Resolved)
+                                {
+                                    <button type="button" class="btn btn-secondary btn-sm" @onclick="() => ChangeStatusAsync(issue.Id, IssueStatus.Resolved)">
+                                        Resolve
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-secondary btn-sm" @onclick="() => ChangeStatusAsync(issue.Id, IssueStatus.Open)">
+                                        Reopen
+                                    </button>
+                                }
+                                <button type="button" class="btn btn-secondary btn-sm" @onclick="() => OpenEditModalAsync(issue)">Edit</button>
+                                <button type="button" class="btn btn-danger btn-sm" @onclick="() => PromptDelete(issue)">Delete</button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<Modal IsOpen="_modalOpen"
+       IsOpenChanged="val => _modalOpen = val"
+       Title="@(_editingId.HasValue ? "Edit Issue" : "Log Issue")"
+       Size="md"
+       Closeable="!_saving"
+       CloseOnBackdropClick="!_saving">
+    <ChildContent>
+        <div class="stack-md">
+            @if (_errors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _errors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <div class="grid-2">
+                <FormField Label="Project" ForId="iss-proj" Required="true">
+                    <select id="iss-proj"
+                            class="select"
+                            disabled="@_editingId.HasValue"
+                            value="@_formProjectId"
+                            @onchange="HandleFormProjectChangedAsync">
+                        @foreach (var proj in _projects)
+                        {
+                            <option value="@proj.Id">@proj.Key — @proj.Name</option>
+                        }
+                    </select>
+                </FormField>
+
+                <FormField Label="Related Task (optional)" ForId="iss-task">
+                    <select id="iss-task" class="select" @bind="_formTaskIdString">
+                        <option value="">None</option>
+                        @foreach (var task in _projectTasks)
+                        {
+                            <option value="@task.Id">@task.Title</option>
+                        }
+                    </select>
+                </FormField>
+            </div>
+
+            <div class="grid-2">
+                <FormField Label="Severity" ForId="iss-sev">
+                    <select id="iss-sev" class="select" @bind="_formSeverity">
+                        @foreach (var sev in Enum.GetValues<IssueSeverity>())
+                        {
+                            <option value="@sev">@sev</option>
+                        }
+                    </select>
+                </FormField>
+
+                <FormField Label="Status" ForId="iss-stat">
+                    <select id="iss-stat" class="select" @bind="_formStatus">
+                        @foreach (var st in Enum.GetValues<IssueStatus>())
+                        {
+                            <option value="@st">@st</option>
+                        }
+                    </select>
+                </FormField>
+            </div>
+
+            <FormField Label="Title" ForId="iss-title" Required="true">
+                <input id="iss-title" class="input" maxlength="200" @bind="_formTitle" />
+            </FormField>
+
+            <FormField Label="Source" ForId="iss-source">
+                <input id="iss-source" class="input" maxlength="120" placeholder="e.g. CI Pipeline, QA, Monitoring" @bind="_formSource" />
+            </FormField>
+
+            <FormField Label="Details" ForId="iss-details">
+                <textarea id="iss-details" class="textarea" maxlength="4000" @bind="_formDetails"></textarea>
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_saving" @onclick="() => _modalOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveAsync">
+            @(_saving ? "Saving..." : (_editingId.HasValue ? "Save Changes" : "Log Issue"))
+        </button>
+    </FooterContent>
+</Modal>
+
+<ConfirmDialog IsOpen="_confirmOpen"
+               IsOpenChanged="val => _confirmOpen = val"
+               Title="Delete Issue"
+               Message="@($"Delete issue \"{_deleteTarget?.Title}\"?")"
+               ConfirmText="Delete"
+               IsDanger="true"
+               IsBusy="_confirmBusy"
+               OnConfirm="DeleteAsync" />
+
+@code {
+    [CascadingParameter(Name = "WorkspaceVersion")]
+    public int WorkspaceVersion { get; set; }
+
+    private int _loadedVersion = -1;
+    private bool _loading = true;
+    private IReadOnlyList<IssueEntryDto> _issues = [];
+    private IReadOnlyList<ProjectCardDto> _projects = [];
+
+    private string? _search;
+    private string _projectFilterString = string.Empty;
+    private Guid? _projectFilter;
+    private string _severityFilterString = string.Empty;
+    private IssueSeverity? _severityFilter;
+    private string _statusFilterString = string.Empty;
+    private IssueStatus? _statusFilter;
+    private bool _includeArchived;
+
+    private bool _modalOpen;
+    private Guid? _editingId;
+    private Guid _formProjectId;
+    private string _formTaskIdString = string.Empty;
+    private IReadOnlyList<TaskListItemDto> _projectTasks = [];
+    private IssueSeverity _formSeverity = IssueSeverity.Warning;
+    private IssueStatus _formStatus = IssueStatus.Open;
+    private string _formTitle = string.Empty;
+    private string? _formSource;
+    private string? _formDetails;
+    private List<string> _errors = [];
+    private bool _saving;
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private IssueEntryDto? _deleteTarget;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedVersion != WorkspaceVersion)
+        {
+            _loadedVersion = WorkspaceVersion;
+            _projects = await ProjectService.GetProjectsAsync(includeArchived: true);
+            await LoadIssuesAsync();
+        }
+    }
+
+    private async Task LoadIssuesAsync()
+    {
+        _loading = true;
+        _issues = await QualityService.GetIssuesAsync(
+            new IssueFilterRequest(_projectFilter, _severityFilter, _statusFilter, _search, _includeArchived));
+        _loading = false;
+    }
+
+    private async Task HandleSearchChangedAsync(ChangeEventArgs e)
+    {
+        _search = e.Value?.ToString();
+        await LoadIssuesAsync();
+    }
+
+    private async Task HandleProjectFilterChangedAsync(ChangeEventArgs e)
+    {
+        _projectFilterString = e.Value?.ToString() ?? string.Empty;
+        _projectFilter = Guid.TryParse(_projectFilterString, out var parsed) ? parsed : null;
+        await LoadIssuesAsync();
+    }
+
+    private async Task HandleSeverityFilterChangedAsync(ChangeEventArgs e)
+    {
+        _severityFilterString = e.Value?.ToString() ?? string.Empty;
+        _severityFilter = Enum.TryParse<IssueSeverity>(_severityFilterString, out var parsed) ? parsed : null;
+        await LoadIssuesAsync();
+    }
+
+    private async Task HandleStatusFilterChangedAsync(ChangeEventArgs e)
+    {
+        _statusFilterString = e.Value?.ToString() ?? string.Empty;
+        _statusFilter = Enum.TryParse<IssueStatus>(_statusFilterString, out var parsed) ? parsed : null;
+        await LoadIssuesAsync();
+    }
+
+    private async Task HandleArchivedChangedAsync(ChangeEventArgs e)
+    {
+        _includeArchived = e.Value is bool b && b;
+        await LoadIssuesAsync();
+    }
+
+    private async Task OpenCreateModalAsync()
+    {
+        _errors.Clear();
+        _editingId = null;
+        _formProjectId = _projectFilter
+            ?? _projects.FirstOrDefault(p => p.Status != ProjectStatus.Archived)?.Id
+            ?? _projects.FirstOrDefault()?.Id
+            ?? Guid.Empty;
+        _formTaskIdString = string.Empty;
+        _formSeverity = IssueSeverity.Warning;
+        _formStatus = IssueStatus.Open;
+        _formTitle = string.Empty;
+        _formSource = null;
+        _formDetails = null;
+        await LoadTasksForProjectAsync(_formProjectId);
+        _modalOpen = true;
+    }
+
+    private async Task OpenEditModalAsync(IssueEntryDto issue)
+    {
+        _errors.Clear();
+        _editingId = issue.Id;
+        _formProjectId = issue.ProjectId;
+        _formTaskIdString = issue.TaskId?.ToString() ?? string.Empty;
+        _formSeverity = issue.Severity;
+        _formStatus = issue.Status;
+        _formTitle = issue.Title;
+        _formSource = issue.Source;
+        _formDetails = issue.Details;
+        await LoadTasksForProjectAsync(_formProjectId);
+        _modalOpen = true;
+    }
+
+    private async Task HandleFormProjectChangedAsync(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var projectId))
+        {
+            _formProjectId = projectId;
+            _formTaskIdString = string.Empty;
+            await LoadTasksForProjectAsync(projectId);
+        }
+    }
+
+    private async Task LoadTasksForProjectAsync(Guid projectId)
+    {
+        _projectTasks = projectId == Guid.Empty
+            ? []
+            : await TaskService.GetTaskListAsync(projectId);
+    }
+
+    private async Task SaveAsync()
+    {
+        _errors.Clear();
+        if (_formProjectId == Guid.Empty)
+        {
+            _errors.Add("Please select a project.");
+        }
+        if (string.IsNullOrWhiteSpace(_formTitle))
+        {
+            _errors.Add("Issue title is required.");
+        }
+        if (_errors.Count > 0)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            Guid? taskId = Guid.TryParse(_formTaskIdString, out var parsedTaskId) ? parsedTaskId : null;
+            var request = new SaveIssueEntryRequest(
+                _formSeverity,
+                _formTitle.Trim(),
+                string.IsNullOrWhiteSpace(_formDetails) ? null : _formDetails.Trim(),
+                string.IsNullOrWhiteSpace(_formSource) ? null : _formSource.Trim(),
+                taskId,
+                _formStatus);
+
+            if (_editingId.HasValue)
+            {
+                await QualityService.UpdateIssueAsync(_editingId.Value, request);
+                ToastService.ShowSuccess("Issue updated", request.Title);
+            }
+            else
+            {
+                await QualityService.CreateIssueAsync(_formProjectId, request);
+                ToastService.ShowSuccess("Issue logged", request.Title);
+            }
+
+            _modalOpen = false;
+            await LoadIssuesAsync();
+        }
+        catch (DomainValidationException ex)
+        {
+            _errors = ex.Errors.ToList();
+        }
+        catch (DomainException ex)
+        {
+            _errors = [ex.Message];
+        }
+        catch (NotFoundException ex)
+        {
+            _errors = [ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task ChangeStatusAsync(Guid issueId, IssueStatus newStatus)
+    {
+        try
+        {
+            await QualityService.ChangeIssueStatusAsync(issueId, newStatus);
+            ToastService.ShowInfo("Issue status updated", $"Marked as {newStatus}");
+            await LoadIssuesAsync();
+        }
+        catch (NotFoundException ex)
+        {
+            ToastService.ShowError("Not found", ex.Message);
+            await LoadIssuesAsync();
+        }
+    }
+
+    private void PromptDelete(IssueEntryDto issue)
+    {
+        _deleteTarget = issue;
+        _confirmOpen = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_deleteTarget is null)
+        {
+            return;
+        }
+
+        _confirmBusy = true;
+        try
+        {
+            await QualityService.DeleteIssueAsync(_deleteTarget.Id);
+            ToastService.ShowSuccess("Issue deleted", _deleteTarget.Title);
+            _confirmOpen = false;
+            await LoadIssuesAsync();
+        }
+        catch (NotFoundException ex)
+        {
+            ToastService.ShowError("Not found", ex.Message);
+            _confirmOpen = false;
+            await LoadIssuesAsync();
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+
+    private static string GetSeverityTone(IssueSeverity severity) => severity switch
+    {
+        IssueSeverity.Info => "cyan",
+        IssueSeverity.Warning => "amber",
+        IssueSeverity.Error => "red",
+        IssueSeverity.Critical => "red",
+        _ => "neutral"
+    };
+
+    private static string GetStatusTone(IssueStatus status) => status switch
+    {
+        IssueStatus.Open => "amber",
+        IssueStatus.Acknowledged => "violet",
+        IssueStatus.Resolved => "lime",
+        _ => "neutral"
+    };
+}

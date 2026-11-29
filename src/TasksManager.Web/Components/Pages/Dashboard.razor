@@ -1,0 +1,223 @@
+@page "/"
+@inject IDashboardService DashboardService
+@inject NavigationManager NavigationManager
+
+<PageTitle>Dashboard — TasksManager</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Dashboard</h1>
+        <p class="page-subtitle">Workspace health, project progress, and recent change activity.</p>
+    </div>
+    <div class="row-sm">
+        <a class="btn btn-secondary btn-sm" href="/projects">All Projects</a>
+        <a class="btn btn-secondary btn-sm" href="/issues">All Issues</a>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="card text-muted">Loading workspace summary...</div>
+}
+else if (_dashboard is not null)
+{
+    <div class="kpi-grid">
+        <div class="metric-card" data-testid="kpi-projects">
+            <span class="metric-label">Active Projects</span>
+            <span class="metric-value">@_dashboard.ActiveProjectCount</span>
+            <span class="metric-sub">@_dashboard.TotalProjectCount total (non-archived)</span>
+        </div>
+
+        <div class="metric-card" data-testid="kpi-open-tasks">
+            <span class="metric-label">Open Tasks</span>
+            <span class="metric-value">@_dashboard.OpenTaskCount</span>
+            <span class="metric-sub">Across active &amp; planning projects</span>
+        </div>
+
+        <div class="metric-card" data-testid="kpi-overdue-tasks">
+            <span class="metric-label">Overdue Tasks</span>
+            <span class="metric-value @(_dashboard.OverdueTaskCount > 0 ? "text-danger" : "text-success")">
+                @_dashboard.OverdueTaskCount
+            </span>
+            <span class="metric-sub">Past due date &amp; not done</span>
+        </div>
+
+        <div class="metric-card" data-testid="kpi-open-issues">
+            <span class="metric-label">Open Issues</span>
+            <span class="metric-value @(_dashboard.CriticalOrErrorIssueCount > 0 ? "text-warning" : "")">
+                @_dashboard.OpenIssueCount
+            </span>
+            <span class="metric-sub">@_dashboard.CriticalOrErrorIssueCount error / critical</span>
+        </div>
+    </div>
+
+    <div class="dashboard-split">
+        <section class="stack-md">
+            <div class="row-between">
+                <h2 class="section-title" style="margin-bottom: 0;">Projects</h2>
+                <a class="text-sm" href="/projects">Manage projects →</a>
+            </div>
+
+            @if (_dashboard.Projects.Count == 0)
+            {
+                <EmptyState Title="No active projects"
+                            Description="Create a project to begin tracking workflows, tasks, and issues."
+                            ActionText="Go to Projects"
+                            OnAction='() => NavigationManager.NavigateTo("/projects")' />
+            }
+            else
+            {
+                <div class="project-grid">
+                    @foreach (var project in _dashboard.Projects)
+                    {
+                        <article class="project-card" data-testid="dashboard-project-card">
+                            <div class="card-accent-stripe" style="background-color: @project.Color;"></div>
+
+                            <div class="row-between">
+                                <div class="row-sm">
+                                    <span class="mono text-xs text-muted">@project.Key</span>
+                                    <Badge Text="@project.Status.ToString()" Tone="@GetStatusTone(project.Status)" />
+                                </div>
+                                <span class="text-xs text-muted">@project.WorkflowName</span>
+                            </div>
+
+                            <div>
+                                <a href="/projects/@project.Id" style="font-size: 1.05rem; font-weight: 700; color: var(--text);">
+                                    @project.Name
+                                </a>
+                                @if (!string.IsNullOrWhiteSpace(project.Description))
+                                {
+                                    <p class="text-sm text-muted" style="margin: 0.25rem 0 0;">
+                                        @Truncate(project.Description, 110)
+                                    </p>
+                                }
+                            </div>
+
+                            <div class="stack-xs">
+                                <div class="row-between text-xs">
+                                    <span class="text-muted">Progress</span>
+                                    <span>@project.DoneTaskCount / @project.TotalTaskCount tasks (@project.ProgressPercent%)</span>
+                                </div>
+                                <div class="progress-track">
+                                    <div class="progress-fill lime" style="width: @project.ProgressPercent%;"></div>
+                                </div>
+                            </div>
+
+                            <div class="row-xs">
+                                @if (project.OverdueTaskCount > 0)
+                                {
+                                    <Badge Text="@($"{project.OverdueTaskCount} overdue")" Tone="red" />
+                                }
+                                @if (project.OpenErrorCount > 0)
+                                {
+                                    <Badge Text="@($"{project.OpenErrorCount} error{(project.OpenErrorCount == 1 ? "" : "s")}")" Tone="red" Variant="outline" />
+                                }
+                                @if (project.OpenWarningCount > 0)
+                                {
+                                    <Badge Text="@($"{project.OpenWarningCount} warning{(project.OpenWarningCount == 1 ? "" : "s")}")" Tone="amber" Variant="outline" />
+                                }
+                                @if (project.OverdueTaskCount == 0 && project.OpenErrorCount == 0 && project.OpenWarningCount == 0)
+                                {
+                                    <Badge Text="On track" Tone="lime" />
+                                }
+                            </div>
+
+                            <div class="row-between" style="margin-top: auto; padding-top: 0.35rem; border-top: 1px solid var(--border);">
+                                <div class="avatar-stack">
+                                    @foreach (var member in project.MemberAvatars.Take(5))
+                                    {
+                                        <Avatar Name="@member.FullName"
+                                                Color="@member.AvatarColor"
+                                                Size="xs"
+                                                Title="@($"{member.FullName} ({member.RoleName})")" />
+                                    }
+                                    @if (project.MemberAvatars.Count == 0)
+                                    {
+                                        <span class="text-xs text-muted">No active members</span>
+                                    }
+                                </div>
+                                <a class="btn btn-secondary btn-sm" href="/projects/@project.Id">Open</a>
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
+        <aside class="stack-md">
+            <h2 class="section-title" style="margin-bottom: 0;">Recent Activity</h2>
+
+            @if (_dashboard.RecentActivity.Count == 0)
+            {
+                <EmptyState Title="No activity yet" Description="Changes made across the workspace will appear here." />
+            }
+            else
+            {
+                <div class="card activity-list" data-testid="recent-activity-list">
+                    @foreach (var item in _dashboard.RecentActivity)
+                    {
+                        <div class="activity-item">
+                            <div class="row-between">
+                                <div class="row-xs">
+                                    <Badge Text="@item.Action.ToString()" Tone="@GetActionTone(item.Action)" />
+                                    <span class="text-xs mono text-muted">@item.EntityType</span>
+                                    @if (!string.IsNullOrWhiteSpace(item.ProjectKey))
+                                    {
+                                        <Badge Text="@item.ProjectKey" Tone="violet" Variant="outline" />
+                                    }
+                                </div>
+                                <span class="text-xs text-muted">@item.Timestamp.ToString("MMM dd HH:mm")</span>
+                            </div>
+                            <div class="text-sm">@item.Summary</div>
+                        </div>
+                    }
+                </div>
+            }
+        </aside>
+    </div>
+}
+
+@code {
+    [CascadingParameter(Name = "WorkspaceVersion")]
+    public int WorkspaceVersion { get; set; }
+
+    private int _loadedVersion = -1;
+    private bool _loading = true;
+    private DashboardDto? _dashboard;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedVersion != WorkspaceVersion)
+        {
+            _loadedVersion = WorkspaceVersion;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _dashboard = await DashboardService.GetDashboardAsync();
+        _loading = false;
+    }
+
+    private static string GetStatusTone(ProjectStatus status) => status switch
+    {
+        ProjectStatus.Active => "lime",
+        ProjectStatus.Planning => "cyan",
+        ProjectStatus.OnHold => "amber",
+        ProjectStatus.Completed => "violet",
+        _ => "neutral"
+    };
+
+    private static string GetActionTone(AuditAction action) => action switch
+    {
+        AuditAction.Created => "lime",
+        AuditAction.Updated => "cyan",
+        AuditAction.Deleted => "red",
+        _ => "neutral"
+    };
+
+    private static string Truncate(string text, int max) =>
+        text.Length <= max ? text : string.Concat(text.AsSpan(0, max - 1), "…");
+}

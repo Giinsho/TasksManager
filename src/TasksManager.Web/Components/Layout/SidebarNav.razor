@@ -1,0 +1,124 @@
+<aside class="sidebar @(Collapsed ? "collapsed" : "")" aria-label="Primary navigation">
+    <div class="sidebar-header">
+        @if (!Collapsed)
+        {
+            <a class="brand-mark" href="/">
+                <span class="brand-logo">TM</span>
+                <span class="brand-text">TasksManager</span>
+            </a>
+        }
+        else
+        {
+            <a class="brand-mark" href="/" title="TasksManager">
+                <span class="brand-logo">TM</span>
+            </a>
+        }
+        <button type="button"
+                class="btn btn-ghost btn-icon btn-sm"
+                data-testid="sidebar-toggle"
+                aria-expanded="@(!Collapsed)"
+                aria-label="@(Collapsed ? "Expand sidebar" : "Collapse sidebar")"
+                title="@(Collapsed ? "Expand sidebar" : "Collapse sidebar")"
+                @onclick="OnToggleCollapse">
+            @(Collapsed ? "»" : "«")
+        </button>
+    </div>
+
+    <nav class="sidebar-nav">
+        <NavLink class="nav-link" href="" Match="NavLinkMatch.All" title="Dashboard">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="9" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="5" rx="1"></rect>
+                <rect x="14" y="12" width="7" height="9" rx="1"></rect>
+                <rect x="3" y="16" width="7" height="5" rx="1"></rect>
+            </svg>
+            @if (!Collapsed)
+            {
+                <span class="nav-label">Dashboard</span>
+            }
+        </NavLink>
+
+        <NavLink class="nav-link" href="projects" title="Projects">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+            </svg>
+            @if (!Collapsed)
+            {
+                <span class="nav-label">Projects</span>
+            }
+        </NavLink>
+
+        <NavLink class="nav-link" href="people" title="People">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+            </svg>
+            @if (!Collapsed)
+            {
+                <span class="nav-label">People</span>
+            }
+        </NavLink>
+
+        <NavLink class="nav-link" href="roles" title="Roles">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"></path>
+            </svg>
+            @if (!Collapsed)
+            {
+                <span class="nav-label">Roles</span>
+            }
+        </NavLink>
+
+        <NavLink class="nav-link" href="workflows" title="Workflows">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="5" cy="6" r="3"></circle>
+                <circle cx="19" cy="6" r="3"></circle>
+                <circle cx="12" cy="18" r="3"></circle>
+                <path d="M8 6h8"></path>
+                <path d="M6.5 8.5L10.5 15.5"></path>
+                <path d="M17.5 8.5L13.5 15.5"></path>
+            </svg>
+            @if (!Collapsed)
+            {
+                <span class="nav-label">Workflows</span>
+            }
+        </NavLink>
+
+        <NavLink class="nav-link" href="issues" title="Issues">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            @if (!Collapsed)
+            {
+                <span class="nav-label">Issues</span>
+            }
+        </NavLink>
+
+        <NavLink class="nav-link" href="settings" title="Settings">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            @if (!Collapsed)
+            {
+                <span class="nav-label">Settings</span>
+            }
+        </NavLink>
+    </nav>
+
+    @if (!Collapsed)
+    {
+        <div class="sidebar-footer">
+            <span>Local Workspace · v1</span>
+        </div>
+    }
+</aside>
+
+@code {
+    [Parameter] public bool Collapsed { get; set; }
+    [Parameter] public EventCallback OnToggleCollapse { get; set; }
+}

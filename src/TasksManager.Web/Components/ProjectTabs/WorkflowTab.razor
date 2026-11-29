@@ -1,0 +1,240 @@
+@inject IWorkflowService WorkflowService
+@inject IProjectService ProjectService
+@inject IToastService ToastService
+
+<div class="stack-md" data-testid="workflow-tab">
+    @if (_loading)
+    {
+        <div class="card text-muted">Loading workflow...</div>
+    }
+    else if (_workflow is null)
+    {
+        <EmptyState Title="Workflow not found" Description="The workflow assigned to this project could not be loaded." />
+    }
+    else
+    {
+        @if (_workflow.ProjectCount > 1)
+        {
+            <div class="alert-banner alert-warning" role="status" data-testid="shared-workflow-warning">
+                <div class="row-between">
+                    <span>
+                        This workflow is shared by @_workflow.ProjectCount projects. Editing stages or transitions here will affect all @_workflow.ProjectCount projects.
+                    </span>
+                    @if (ProjectId != Guid.Empty)
+                    {
+                        <button type="button"
+                                class="btn btn-secondary btn-sm"
+                                data-testid="clone-assign-workflow-btn"
+                                disabled="@_cloning"
+                                @onclick="CloneAndAssignAsync">
+                            @(_cloning ? "Cloning..." : "Clone & Assign to Project")
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_cloneError))
+        {
+            <div class="alert-banner alert-error" role="alert" data-testid="workflow-clone-error">@_cloneError</div>
+        }
+
+        @if (_editing)
+        {
+            <WorkflowEditor Workflow="_workflow"
+                            OnSaved="HandleSavedAsync"
+                            OnCancelled="() => _editing = false" />
+        }
+        else
+        {
+            var orderedStages = _workflow.Stages.OrderBy(s => s.Order).ToList();
+
+            <div class="card stack-sm">
+                <div class="row-between">
+                    <div>
+                        <h2 class="section-title" style="margin-bottom:0;">@_workflow.Name</h2>
+                        @if (!string.IsNullOrWhiteSpace(_workflow.Description))
+                        {
+                            <p class="text-sm text-muted" style="margin:0;">@_workflow.Description</p>
+                        }
+                    </div>
+                    <div class="row-sm">
+                        <button type="button"
+                                class="btn btn-primary btn-sm"
+                                data-testid="edit-workflow-btn"
+                                disabled="@_cloning"
+                                @onclick="() => _editing = true">
+                            Edit Workflow
+                        </button>
+                        <a class="btn btn-secondary btn-sm" href="/workflows">Manage workflows</a>
+                    </div>
+                </div>
+                <div class="row-sm" style="flex-wrap: wrap;">
+                    @for (var i = 0; i < orderedStages.Count; i++)
+                    {
+                        var s = orderedStages[i];
+                        <span class="row-xs">
+                            <Badge Text="@(s.Name + (s.WipLimit.HasValue ? $" (WIP {s.WipLimit})" : ""))"
+                                   Color="@ProjectUi.SafeColor(s.Color)"
+                                   Variant="outline" />
+                            <Badge Text="@s.Category.ToString()"
+                                   Tone="@ProjectUi.CategoryTone(s.Category)" />
+                            @if (i < orderedStages.Count - 1)
+                            {
+                                <span class="text-muted">→</span>
+                            }
+                        </span>
+                    }
+                </div>
+            </div>
+
+            <div class="card stack-sm">
+                <h3 class="section-title" style="margin-bottom:0;">Allowed transitions (@_workflow.Transitions.Count)</h3>
+                @if (_workflow.Transitions.Count == 0)
+                {
+                    <EmptyState Title="No transitions configured"
+                                Description="Add allowed transitions in Edit Workflow to define how tasks move across stages." />
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead><tr><th>From</th><th>To</th><th>Name</th></tr></thead>
+                            <tbody>
+                                @foreach (var t in _workflow.Transitions)
+                                {
+                                    <tr><td>@t.FromStageName</td><td>@t.ToStageName</td><td>@(t.Name ?? "—")</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid WorkflowId { get; set; }
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public int RefreshToken { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private Guid _loadedWorkflowId;
+    private Guid _loadedProjectId;
+    private int _loadedRefreshToken = -1;
+    private bool _loading = true;
+    private bool _editing;
+    private bool _cloning;
+    private string? _cloneError;
+    private WorkflowDetailDto? _workflow;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedWorkflowId != WorkflowId || _loadedProjectId != ProjectId || _loadedRefreshToken != RefreshToken)
+        {
+            if (_loadedWorkflowId != WorkflowId || _loadedProjectId != ProjectId)
+            {
+                _editing = false;
+                _cloneError = null;
+                _loading = true;
+            }
+
+            _loadedWorkflowId = WorkflowId;
+            _loadedProjectId = ProjectId;
+            _loadedRefreshToken = RefreshToken;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _workflow = WorkflowId == Guid.Empty ? null : await WorkflowService.GetWorkflowByIdAsync(WorkflowId);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task HandleSavedAsync(WorkflowDetailDto saved)
+    {
+        _workflow = saved;
+        _loadedWorkflowId = saved.Id;
+        _editing = false;
+        _cloneError = null;
+        if (OnChanged.HasDelegate)
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private async Task CloneAndAssignAsync()
+    {
+        if (_cloning || _workflow is null || ProjectId == Guid.Empty)
+        {
+            return;
+        }
+
+        _cloning = true;
+        _cloneError = null;
+        WorkflowDetailDto? cloned = null;
+        try
+        {
+            var project = await ProjectService.GetProjectByIdAsync(ProjectId)
+                ?? throw new NotFoundException("Project", ProjectId);
+
+            cloned = await WorkflowService.CloneWorkflowAsync(_workflow.Id, $"{_workflow.Name} ({project.Key})");
+            await ProjectService.UpdateProjectAsync(
+                ProjectId,
+                new UpdateProjectRequest(
+                    project.Name,
+                    project.Key,
+                    cloned.Id,
+                    project.Description,
+                    project.Status,
+                    project.StartDate,
+                    project.DueDate,
+                    project.Color));
+
+            var assigned = await WorkflowService.GetWorkflowByIdAsync(cloned.Id) ?? cloned;
+            _workflow = assigned;
+            _loadedWorkflowId = assigned.Id;
+            _editing = false;
+            ToastService.ShowSuccess("Workflow cloned & assigned", assigned.Name);
+
+            if (OnChanged.HasDelegate)
+            {
+                await OnChanged.InvokeAsync();
+            }
+        }
+        catch (DomainException ex)
+        {
+            _cloneError = ex.Message;
+            ToastService.ShowError("Cannot switch workflow", ex.Message);
+
+            if (cloned is not null)
+            {
+                try
+                {
+                    await WorkflowService.DeleteWorkflowAsync(cloned.Id);
+                }
+                catch
+                {
+                    // Best-effort cleanup if cloned workflow cannot be deleted.
+                }
+            }
+        }
+        catch (NotFoundException ex)
+        {
+            _cloneError = ex.Message;
+            ToastService.ShowError("Not found", ex.Message);
+        }
+        finally
+        {
+            _cloning = false;
+        }
+    }
+}

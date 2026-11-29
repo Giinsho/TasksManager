@@ -1,0 +1,17 @@
+services:
+  tasksmanager:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    volumes:
+      - tasksmanager_data:/app/data
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Data Source=/app/data/tasksmanager.db
+    restart: unless-stopped
+
+volumes:
+  tasksmanager_data:

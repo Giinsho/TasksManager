@@ -1,0 +1,315 @@
+@inject IProjectService ProjectService
+@inject IWorkflowService WorkflowService
+@inject IToastService ToastService
+
+<Modal IsOpen="IsOpen"
+       IsOpenChanged="HandleIsOpenChanged"
+       Title="@(IsEditing ? $"Edit Project: {EditingProject?.Key}" : "Create Project")"
+       Subtitle="@(IsEditing ? "Update project metadata and workflow settings." : "Start a new project backed by a reusable workflow template.")"
+       Size="md"
+       Closeable="!_saving"
+       CloseOnBackdropClick="!_saving">
+    <ChildContent>
+        <div class="stack-md">
+            @if (_errors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert" data-testid="project-form-errors">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _errors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <div class="grid-2">
+                <FormField Label="Project Name" ForId="proj-name" Required="true">
+                    <input id="proj-name"
+                           class="input"
+                           maxlength="150"
+                           placeholder="e.g. TasksManager Core"
+                           @bind="_name" />
+                </FormField>
+
+                <FormField Label="Project Key" ForId="proj-key" Required="true" Hint="2-16 uppercase letters or digits">
+                    <input id="proj-key"
+                           class="input mono"
+                           maxlength="16"
+                           placeholder="e.g. TMC"
+                           value="@_key"
+                           @oninput="HandleKeyInput" />
+                </FormField>
+            </div>
+
+            <div class="grid-2">
+                <FormField Label="Workflow" ForId="proj-workflow" Required="true">
+                    <select id="proj-workflow" class="select" @bind="_workflowId">
+                        @foreach (var wf in _availableWorkflows)
+                        {
+                            <option value="@wf.Id">@wf.Name (@wf.StageCount stages)</option>
+                        }
+                    </select>
+                </FormField>
+
+                <FormField Label="Status" ForId="proj-status">
+                    <select id="proj-status" class="select" @bind="_status">
+                        @foreach (var status in Enum.GetValues<ProjectStatus>())
+                        {
+                            <option value="@status">@status</option>
+                        }
+                    </select>
+                </FormField>
+            </div>
+
+            <div class="grid-2">
+                <FormField Label="Start Date" ForId="proj-start">
+                    <input id="proj-start"
+                           type="date"
+                           class="input"
+                           @bind="_startDate"
+                           @bind:format="yyyy-MM-dd" />
+                </FormField>
+
+                <FormField Label="Due Date" ForId="proj-due">
+                    <input id="proj-due"
+                           type="date"
+                           class="input"
+                           @bind="_dueDate"
+                           @bind:format="yyyy-MM-dd" />
+                </FormField>
+            </div>
+
+            <FormField Label="Accent Color" ForId="proj-color" Hint="Hex #RRGGBB">
+                <div class="row-sm">
+                    <div class="color-swatch-row">
+                        @foreach (var swatch in AccentSwatches)
+                        {
+                            <button type="button"
+                                    class="color-swatch @(string.Equals(_color, swatch, StringComparison.OrdinalIgnoreCase) ? "selected" : "")"
+                                    style="background-color: @swatch;"
+                                    title="@swatch"
+                                    aria-label="Select color @swatch"
+                                    @onclick="() => _color = swatch">
+                            </button>
+                        }
+                    </div>
+                    <input id="proj-color"
+                           class="input mono"
+                           style="max-width: 120px;"
+                           maxlength="7"
+                           @bind="_color" />
+                </div>
+            </FormField>
+
+            <FormField Label="Description" ForId="proj-desc">
+                <textarea id="proj-desc"
+                          class="textarea"
+                          maxlength="4000"
+                          placeholder="Goals, deliverables, and context..."
+                          @bind="_description"></textarea>
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_saving" @onclick="CloseAsync">
+            Cancel
+        </button>
+        <button type="button"
+                class="btn btn-primary"
+                data-testid="save-project-btn"
+                disabled="@_saving"
+                @onclick="SaveAsync">
+            @(_saving ? "Saving..." : (IsEditing ? "Save Changes" : "Create Project"))
+        </button>
+    </FooterContent>
+</Modal>
+
+@code {
+    private static readonly string[] AccentSwatches =
+    [
+        "#8b5cf6",
+        "#22d3ee",
+        "#a3e635",
+        "#fbbf24",
+        "#f472b6",
+        "#f87171"
+    ];
+
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public ProjectDetailDto? EditingProject { get; set; }
+    [Parameter] public IReadOnlyList<WorkflowSummaryDto> Workflows { get; set; } = [];
+    [Parameter] public EventCallback<ProjectDetailDto> OnSaved { get; set; }
+
+    private IReadOnlyList<WorkflowSummaryDto> _availableWorkflows = [];
+    private bool _wasOpen;
+    private Guid? _loadedProjectId;
+    private bool _saving;
+    private List<string> _errors = [];
+
+    private string _name = string.Empty;
+    private string _key = string.Empty;
+    private Guid _workflowId;
+    private ProjectStatus _status = ProjectStatus.Planning;
+    private DateTime? _startDate;
+    private DateTime? _dueDate;
+    private string _color = "#8b5cf6";
+    private string? _description;
+
+    private bool IsEditing => EditingProject is not null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsOpen && (!_wasOpen || _loadedProjectId != EditingProject?.Id))
+        {
+            _wasOpen = true;
+            _loadedProjectId = EditingProject?.Id;
+            _errors.Clear();
+
+            _availableWorkflows = Workflows.Count > 0
+                ? Workflows
+                : await WorkflowService.GetWorkflowsAsync();
+
+            if (EditingProject is not null)
+            {
+                _name = EditingProject.Name;
+                _key = EditingProject.Key;
+                _workflowId = EditingProject.WorkflowId;
+                _status = EditingProject.Status;
+                _startDate = EditingProject.StartDate;
+                _dueDate = EditingProject.DueDate;
+                _color = EditingProject.Color;
+                _description = EditingProject.Description;
+            }
+            else
+            {
+                _name = string.Empty;
+                _key = string.Empty;
+                _workflowId = _availableWorkflows.FirstOrDefault()?.Id ?? Guid.Empty;
+                _status = ProjectStatus.Planning;
+                _startDate = null;
+                _dueDate = null;
+                _color = "#8b5cf6";
+                _description = null;
+            }
+        }
+        else if (!IsOpen)
+        {
+            _wasOpen = false;
+        }
+    }
+
+    private void HandleKeyInput(ChangeEventArgs e)
+    {
+        _key = (e.Value?.ToString() ?? string.Empty).ToUpperInvariant();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving) { return; }
+        _errors.Clear();
+
+        if (string.IsNullOrWhiteSpace(_name))
+        {
+            _errors.Add("Project name is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(_key))
+        {
+            _errors.Add("Project key is required.");
+        }
+
+        if (_workflowId == Guid.Empty)
+        {
+            _errors.Add("A workflow must be selected.");
+        }
+
+        if (_errors.Count > 0)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var startUtc = ToUtcDate(_startDate);
+            var dueUtc = ToUtcDate(_dueDate);
+
+            ProjectDetailDto saved;
+            if (EditingProject is not null)
+            {
+                saved = await ProjectService.UpdateProjectAsync(
+                    EditingProject.Id,
+                    new UpdateProjectRequest(
+                        _name.Trim(),
+                        _key.Trim().ToUpperInvariant(),
+                        _workflowId,
+                        string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
+                        _status,
+                        startUtc,
+                        dueUtc,
+                        _color.Trim()));
+                ToastService.ShowSuccess("Project updated", $"{saved.Key} — {saved.Name}");
+            }
+            else
+            {
+                saved = await ProjectService.CreateProjectAsync(
+                    new CreateProjectRequest(
+                        _name.Trim(),
+                        _key.Trim().ToUpperInvariant(),
+                        _workflowId,
+                        string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
+                        _status,
+                        startUtc,
+                        dueUtc,
+                        _color.Trim()));
+                ToastService.ShowSuccess("Project created", $"{saved.Key} — {saved.Name}");
+            }
+
+            await CloseAsync();
+            if (OnSaved.HasDelegate)
+            {
+                await OnSaved.InvokeAsync(saved);
+            }
+        }
+        catch (DomainValidationException ex)
+        {
+            _errors = ex.Errors.ToList();
+            ToastService.ShowError("Validation failed", ex.Message);
+        }
+        catch (DomainException ex)
+        {
+            _errors = [ex.Message];
+            ToastService.ShowError("Cannot save project", ex.Message);
+        }
+        catch (NotFoundException ex)
+        {
+            _errors = [ex.Message];
+            ToastService.ShowError("Not found", ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static DateTime? ToUtcDate(DateTime? value) =>
+        value.HasValue ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc) : null;
+
+    private async Task HandleIsOpenChanged(bool open)
+    {
+        if (IsOpenChanged.HasDelegate)
+        {
+            await IsOpenChanged.InvokeAsync(open);
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (IsOpenChanged.HasDelegate)
+        {
+            await IsOpenChanged.InvokeAsync(false);
+        }
+    }
+}

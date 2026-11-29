@@ -1,0 +1,369 @@
+@inject IProjectService ProjectService
+@inject IToastService Toast
+
+<div class="stack-md" data-testid="repos-tab">
+    @if (_loading)
+    {
+        <div class="card text-muted">Loading repositories and notes...</div>
+    }
+    else
+    {
+        <div class="grid-2">
+            <div class="card stack-sm">
+                <div class="row-between">
+                    <h2 class="section-title" style="margin-bottom:0;">Repositories</h2>
+                    <button type="button" class="btn btn-primary btn-sm" data-testid="add-repo-btn" @onclick="OpenRepoAdd">+ Add</button>
+                </div>
+                @if (_repos.Count == 0) { <span class="text-sm text-muted">No repositories linked.</span> }
+                @foreach (var r in _repos)
+                {
+                    <div class="row-between card-raised">
+                        <div>
+                            <a href="@r.Url" target="_blank" rel="noopener noreferrer">@r.Url</a>
+                            <div class="text-xs text-muted">@r.Provider · @r.DefaultBranch @(string.IsNullOrWhiteSpace(r.Notes) ? "" : "· " + r.Notes)</div>
+                        </div>
+                        <div class="row-xs">
+                            <button type="button" class="btn btn-ghost btn-sm" data-testid="@($"edit-repo-{r.Id}")" @onclick="() => OpenRepoEdit(r)">Edit</button>
+                            <button type="button" class="btn btn-danger btn-sm" data-testid="@($"delete-repo-{r.Id}")" @onclick="() => PromptDeleteRepo(r)">Delete</button>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="card stack-sm">
+                <div class="row-between">
+                    <h2 class="section-title" style="margin-bottom:0;">Notes</h2>
+                    <button type="button" class="btn btn-primary btn-sm" data-testid="add-note-btn" @onclick="OpenNoteAdd">+ Add</button>
+                </div>
+                @if (_notes.Count == 0) { <span class="text-sm text-muted">No notes yet.</span> }
+                @foreach (var n in _notes)
+                {
+                    <div class="card-raised stack-xs">
+                        <div class="row-between">
+                            <strong>@n.Title</strong>
+                            <div class="row-xs">
+                                <button type="button" class="btn btn-ghost btn-sm" data-testid="@($"edit-note-{n.Id}")" @onclick="() => OpenNoteEdit(n)">Edit</button>
+                                <button type="button" class="btn btn-danger btn-sm" data-testid="@($"delete-note-{n.Id}")" @onclick="() => PromptDeleteNote(n)">Delete</button>
+                            </div>
+                        </div>
+                        <div class="text-sm" style="white-space: pre-wrap;">@n.Body</div>
+                        <div class="text-xs text-muted">Updated @ProjectUi.DateTimeText(n.UpdatedAt)</div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+<Modal IsOpen="_repoOpen"
+       IsOpenChanged="v => { if (!_saving) _repoOpen = v; }"
+       Title="@(_repoEditing is null ? "Add repository" : "Edit repository")"
+       Size="sm"
+       Closeable="!_saving"
+       CloseOnBackdropClick="!_saving">
+    <ChildContent>
+        <div class="stack-sm">
+            @if (_repoErrors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert" data-testid="repo-form-errors">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _repoErrors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+            <FormField Label="URL" ForId="rp-url" Required="true"><input id="rp-url" class="input" maxlength="500" @bind="_url" /></FormField>
+            <FormField Label="Provider" ForId="rp-prov">
+                <select id="rp-prov" class="select" @bind="_provider">
+                    @foreach (var p in Enum.GetValues<RepositoryProvider>()) { <option value="@p">@p</option> }
+                </select>
+            </FormField>
+            <FormField Label="Default branch" ForId="rp-br" Required="true"><input id="rp-br" class="input" maxlength="100" @bind="_branch" /></FormField>
+            <FormField Label="Notes" ForId="rp-nt"><input id="rp-nt" class="input" maxlength="2000" @bind="_repoNotes" /></FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_saving" @onclick="() => _repoOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveRepoAsync">@(_saving ? "Saving..." : "Save")</button>
+    </FooterContent>
+</Modal>
+
+<Modal IsOpen="_noteOpen"
+       IsOpenChanged="v => { if (!_saving) _noteOpen = v; }"
+       Title="@(_noteEditing is null ? "Add note" : "Edit note")"
+       Size="md"
+       Closeable="!_saving"
+       CloseOnBackdropClick="!_saving">
+    <ChildContent>
+        <div class="stack-sm">
+            @if (_noteErrors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert" data-testid="note-form-errors">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _noteErrors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+            <FormField Label="Title" ForId="nt-t" Required="true"><input id="nt-t" class="input" maxlength="200" @bind="_noteTitle" /></FormField>
+            <FormField Label="Body" ForId="nt-b"><textarea id="nt-b" class="textarea" rows="6" @bind="_noteBody"></textarea></FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_saving" @onclick="() => _noteOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveNoteAsync">@(_saving ? "Saving..." : "Save")</button>
+    </FooterContent>
+</Modal>
+
+<ConfirmDialog IsOpen="_confirmOpen"
+               IsOpenChanged="v => _confirmOpen = v"
+               Title="@(_deleteKind == ConfirmDeleteKind.Repo ? "Delete Repository Link" : "Delete Project Note")"
+               Message="@_confirmMessage"
+               ConfirmText="Delete"
+               IsDanger="true"
+               IsBusy="_confirmBusy"
+               OnConfirm="ConfirmDeleteAsync" />
+
+@code {
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public int RefreshToken { get; set; }
+
+    private enum ConfirmDeleteKind { Repo, Note }
+
+    private Guid _loadedId;
+    private int _loadedRefreshToken = -1;
+    private bool _loading = true;
+    private bool _saving;
+    private IReadOnlyList<RepositoryLinkDto> _repos = [];
+    private IReadOnlyList<ProjectNoteDto> _notes = [];
+    private List<string> _repoErrors = [];
+    private List<string> _noteErrors = [];
+
+    private bool _repoOpen;
+    private RepositoryLinkDto? _repoEditing;
+    private string _url = string.Empty;
+    private RepositoryProvider _provider;
+    private string _branch = "main";
+    private string? _repoNotes;
+
+    private bool _noteOpen;
+    private ProjectNoteDto? _noteEditing;
+    private string _noteTitle = string.Empty;
+    private string _noteBody = string.Empty;
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private ConfirmDeleteKind _deleteKind;
+    private Guid _deleteId;
+    private string _confirmMessage = string.Empty;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId != ProjectId || _loadedRefreshToken != RefreshToken)
+        {
+            if (_loadedId != ProjectId)
+            {
+                _loading = true;
+                _repoOpen = false;
+                _repoEditing = null;
+                _repoErrors = [];
+                _noteOpen = false;
+                _noteEditing = null;
+                _noteErrors = [];
+                _confirmOpen = false;
+                _deleteId = Guid.Empty;
+                _confirmMessage = string.Empty;
+            }
+            _loadedId = ProjectId;
+            _loadedRefreshToken = RefreshToken;
+            await ReloadAsync();
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        try
+        {
+            _repos = await ProjectService.GetRepositoryLinksAsync(ProjectId);
+            _notes = await ProjectService.GetNotesAsync(ProjectId);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void OpenRepoAdd()
+    {
+        _repoEditing = null;
+        _url = string.Empty;
+        _provider = RepositoryProvider.GitHub;
+        _branch = "main";
+        _repoNotes = null;
+        _repoErrors = [];
+        _repoOpen = true;
+    }
+
+    private void OpenRepoEdit(RepositoryLinkDto r)
+    {
+        _repoEditing = r;
+        _url = r.Url;
+        _provider = r.Provider;
+        _branch = r.DefaultBranch;
+        _repoNotes = r.Notes;
+        _repoErrors = [];
+        _repoOpen = true;
+    }
+
+    private void OpenNoteAdd()
+    {
+        _noteEditing = null;
+        _noteTitle = string.Empty;
+        _noteBody = string.Empty;
+        _noteErrors = [];
+        _noteOpen = true;
+    }
+
+    private void OpenNoteEdit(ProjectNoteDto n)
+    {
+        _noteEditing = n;
+        _noteTitle = n.Title;
+        _noteBody = n.Body;
+        _noteErrors = [];
+        _noteOpen = true;
+    }
+
+    private async Task SaveRepoAsync()
+    {
+        if (_saving)
+        {
+            return;
+        }
+
+        _repoErrors = [];
+        _saving = true;
+        try
+        {
+            var req = new SaveRepositoryLinkRequest(_url, _provider, _branch, _repoNotes);
+            if (_repoEditing is null)
+            {
+                await ProjectService.CreateRepositoryLinkAsync(ProjectId, req);
+            }
+            else
+            {
+                await ProjectService.UpdateRepositoryLinkAsync(_repoEditing.Id, req);
+            }
+
+            _repoOpen = false;
+            Toast.ShowSuccess("Repository saved");
+            await ReloadAsync();
+        }
+        catch (DomainValidationException ex)
+        {
+            _repoErrors = ex.Errors.Count > 0 ? ex.Errors.ToList() : [ex.Message];
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            _repoErrors = [ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SaveNoteAsync()
+    {
+        if (_saving)
+        {
+            return;
+        }
+
+        _noteErrors = [];
+        _saving = true;
+        try
+        {
+            var req = new SaveProjectNoteRequest(_noteTitle, _noteBody);
+            if (_noteEditing is null)
+            {
+                await ProjectService.CreateNoteAsync(ProjectId, req);
+            }
+            else
+            {
+                await ProjectService.UpdateNoteAsync(_noteEditing.Id, req);
+            }
+
+            _noteOpen = false;
+            Toast.ShowSuccess("Note saved");
+            await ReloadAsync();
+        }
+        catch (DomainValidationException ex)
+        {
+            _noteErrors = ex.Errors.Count > 0 ? ex.Errors.ToList() : [ex.Message];
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            _noteErrors = [ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void PromptDeleteRepo(RepositoryLinkDto r)
+    {
+        _deleteKind = ConfirmDeleteKind.Repo;
+        _deleteId = r.Id;
+        _confirmMessage = $"Delete repository link \"{r.Url}\"?";
+        _confirmOpen = true;
+    }
+
+    private void PromptDeleteNote(ProjectNoteDto n)
+    {
+        _deleteKind = ConfirmDeleteKind.Note;
+        _deleteId = n.Id;
+        _confirmMessage = $"Delete note \"{n.Title}\"?";
+        _confirmOpen = true;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_confirmBusy)
+        {
+            return;
+        }
+
+        _confirmBusy = true;
+        try
+        {
+            if (_deleteKind == ConfirmDeleteKind.Repo)
+            {
+                await ProjectService.DeleteRepositoryLinkAsync(_deleteId);
+                Toast.ShowSuccess("Repository deleted");
+            }
+            else
+            {
+                await ProjectService.DeleteNoteAsync(_deleteId);
+                Toast.ShowSuccess("Note deleted");
+            }
+
+            _confirmOpen = false;
+            await ReloadAsync();
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            Toast.ShowError("Delete failed", ex.Message);
+            _confirmOpen = false;
+            await ReloadAsync();
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+}

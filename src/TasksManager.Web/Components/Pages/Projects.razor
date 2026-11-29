@@ -1,0 +1,325 @@
+@page "/projects"
+@inject IProjectService ProjectService
+@inject IWorkflowService WorkflowService
+@inject IToastService ToastService
+
+<PageTitle>Projects — TasksManager</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Projects</h1>
+        <p class="page-subtitle">Create, configure, filter, and archive workspace projects.</p>
+    </div>
+    <button type="button" class="btn btn-primary" data-testid="new-project-btn" @onclick="OpenCreateModal">
+        + New Project
+    </button>
+</div>
+
+<div class="filter-bar">
+    <div class="filter-bar-grow">
+        <FormField Label="Search" ForId="proj-search">
+            <input id="proj-search"
+                   type="search"
+                   class="input"
+                   placeholder="Filter by name, key, or description..."
+                   value="@_search"
+                   @oninput="HandleSearchChangedAsync" />
+        </FormField>
+    </div>
+
+    <div style="min-width: 170px;">
+        <FormField Label="Status" ForId="proj-status-filter">
+            <select id="proj-status-filter" class="select" value="@_statusFilterString" @onchange="HandleStatusFilterChangedAsync">
+                <option value="">All statuses</option>
+                @foreach (var status in Enum.GetValues<ProjectStatus>())
+                {
+                    <option value="@status">@status</option>
+                }
+            </select>
+        </FormField>
+    </div>
+
+    <div style="padding-bottom: 0.45rem;">
+        <label class="checkbox-label">
+            <input type="checkbox" checked="@_includeArchived" @onchange="HandleArchivedChangedAsync" />
+            <span>Show archived</span>
+        </label>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="card text-muted">Loading projects...</div>
+}
+else if (_projects.Count == 0)
+{
+    <EmptyState Title="No matching projects"
+                Description="Adjust filters or create a new project to get started."
+                ActionText="+ New Project"
+                OnAction="OpenCreateModal" />
+}
+else
+{
+    <div class="project-grid">
+        @foreach (var project in _projects)
+        {
+            <article class="project-card" data-testid="project-card">
+                <div class="card-accent-stripe" style="background-color: @project.Color;"></div>
+
+                <div class="row-between">
+                    <div class="row-xs">
+                        <span class="mono text-xs text-muted">@project.Key</span>
+                        <Badge Text="@project.Status.ToString()" Tone="@GetStatusTone(project.Status)" />
+                    </div>
+                    <span class="text-xs text-muted">@project.WorkflowName</span>
+                </div>
+
+                <div>
+                    <a href="/projects/@project.Id" style="font-size: 1.05rem; font-weight: 700; color: var(--text);">
+                        @project.Name
+                    </a>
+                    @if (!string.IsNullOrWhiteSpace(project.Description))
+                    {
+                        <p class="text-sm text-muted" style="margin: 0.25rem 0 0;">
+                            @project.Description
+                        </p>
+                    }
+                </div>
+
+                <div class="stack-xs">
+                    <div class="row-between text-xs">
+                        <span class="text-muted">Tasks</span>
+                        <span>@project.DoneTaskCount / @project.TotalTaskCount (@project.ProgressPercent%)</span>
+                    </div>
+                    <div class="progress-track">
+                        <div class="progress-fill lime" style="width: @project.ProgressPercent%;"></div>
+                    </div>
+                </div>
+
+                <div class="row-xs text-xs text-muted">
+                    <span>Start: @(project.StartDate?.ToString("yyyy-MM-dd") ?? "—")</span>
+                    <span>·</span>
+                    <span>Due: @(project.DueDate?.ToString("yyyy-MM-dd") ?? "—")</span>
+                </div>
+
+                <div class="row-between" style="margin-top: auto; padding-top: 0.5rem; border-top: 1px solid var(--border);">
+                    <div class="row-xs">
+                        <a class="btn btn-primary btn-sm" href="/projects/@project.Id">Open</a>
+                        <button type="button" class="btn btn-secondary btn-sm" @onclick="() => OpenEditModalAsync(project.Id)">
+                            Edit
+                        </button>
+                    </div>
+                    <div class="row-xs">
+                        @if (project.Status == ProjectStatus.Archived)
+                        {
+                            <button type="button" class="btn btn-secondary btn-sm" @onclick="() => PromptRestore(project)">
+                                Restore
+                            </button>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn btn-secondary btn-sm" @onclick="() => PromptArchive(project)">
+                                Archive
+                            </button>
+                        }
+                        <button type="button" class="btn btn-danger btn-sm" @onclick="() => PromptDelete(project)">
+                            Delete
+                        </button>
+                    </div>
+                </div>
+            </article>
+        }
+    </div>
+}
+
+<ProjectFormModal IsOpen="_formOpen"
+                  IsOpenChanged="val => _formOpen = val"
+                  EditingProject="_editingProject"
+                  Workflows="_workflows"
+                  OnSaved="HandleProjectSavedAsync" />
+
+<ConfirmDialog IsOpen="_confirmOpen"
+               IsOpenChanged="val => _confirmOpen = val"
+               Title="@_confirmTitle"
+               Message="@_confirmMessage"
+               ConfirmText="@_confirmButtonText"
+               IsDanger="@_confirmDanger"
+               IsBusy="_confirmBusy"
+               OnConfirm="ExecuteConfirmActionAsync" />
+
+@code {
+    [CascadingParameter(Name = "WorkspaceVersion")]
+    public int WorkspaceVersion { get; set; }
+
+    private enum ConfirmActionType { None, Archive, Restore, Delete }
+
+    private int _loadedVersion = -1;
+    private bool _loading = true;
+    private IReadOnlyList<ProjectCardDto> _projects = [];
+    private IReadOnlyList<WorkflowSummaryDto> _workflows = [];
+
+    private string? _search;
+    private string _statusFilterString = string.Empty;
+    private ProjectStatus? _statusFilter;
+    private bool _includeArchived;
+
+    private bool _formOpen;
+    private ProjectDetailDto? _editingProject;
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private bool _confirmDanger = true;
+    private string _confirmTitle = string.Empty;
+    private string _confirmMessage = string.Empty;
+    private string _confirmButtonText = "Confirm";
+    private ConfirmActionType _confirmAction = ConfirmActionType.None;
+    private ProjectCardDto? _targetProject;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedVersion != WorkspaceVersion)
+        {
+            _loadedVersion = WorkspaceVersion;
+            _workflows = await WorkflowService.GetWorkflowsAsync();
+            await LoadProjectsAsync();
+        }
+    }
+
+    private async Task LoadProjectsAsync()
+    {
+        _loading = true;
+        _projects = await ProjectService.GetProjectsAsync(_search, _statusFilter, _includeArchived);
+        _loading = false;
+    }
+
+    private async Task HandleSearchChangedAsync(ChangeEventArgs e)
+    {
+        _search = e.Value?.ToString();
+        await LoadProjectsAsync();
+    }
+
+    private async Task HandleStatusFilterChangedAsync(ChangeEventArgs e)
+    {
+        _statusFilterString = e.Value?.ToString() ?? string.Empty;
+        _statusFilter = Enum.TryParse<ProjectStatus>(_statusFilterString, out var parsed) ? parsed : null;
+        await LoadProjectsAsync();
+    }
+
+    private async Task HandleArchivedChangedAsync(ChangeEventArgs e)
+    {
+        _includeArchived = e.Value is bool b && b;
+        await LoadProjectsAsync();
+    }
+
+    private void OpenCreateModal()
+    {
+        _editingProject = null;
+        _formOpen = true;
+    }
+
+    private async Task OpenEditModalAsync(Guid projectId)
+    {
+        var detail = await ProjectService.GetProjectByIdAsync(projectId);
+        if (detail is null)
+        {
+            ToastService.ShowError("Project not found", "The project may have been deleted.");
+            await LoadProjectsAsync();
+            return;
+        }
+
+        _editingProject = detail;
+        _formOpen = true;
+    }
+
+    private async Task HandleProjectSavedAsync(ProjectDetailDto _)
+    {
+        await LoadProjectsAsync();
+    }
+
+    private void PromptArchive(ProjectCardDto project)
+    {
+        _targetProject = project;
+        _confirmAction = ConfirmActionType.Archive;
+        _confirmTitle = $"Archive {project.Key}";
+        _confirmMessage = $"Archive project \"{project.Name}\"? It will be hidden from active views until restored.";
+        _confirmButtonText = "Archive";
+        _confirmDanger = false;
+        _confirmOpen = true;
+    }
+
+    private void PromptRestore(ProjectCardDto project)
+    {
+        _targetProject = project;
+        _confirmAction = ConfirmActionType.Restore;
+        _confirmTitle = $"Restore {project.Key}";
+        _confirmMessage = $"Restore project \"{project.Name}\" to Active status?";
+        _confirmButtonText = "Restore";
+        _confirmDanger = false;
+        _confirmOpen = true;
+    }
+
+    private void PromptDelete(ProjectCardDto project)
+    {
+        _targetProject = project;
+        _confirmAction = ConfirmActionType.Delete;
+        _confirmTitle = $"Delete {project.Key}";
+        _confirmMessage = $"Permanently delete \"{project.Name}\" and all its tasks, milestones, tests, and issues? This cannot be undone.";
+        _confirmButtonText = "Delete Project";
+        _confirmDanger = true;
+        _confirmOpen = true;
+    }
+
+    private async Task ExecuteConfirmActionAsync()
+    {
+        if (_targetProject is null)
+        {
+            return;
+        }
+
+        _confirmBusy = true;
+        try
+        {
+            switch (_confirmAction)
+            {
+                case ConfirmActionType.Archive:
+                    await ProjectService.ArchiveProjectAsync(_targetProject.Id);
+                    ToastService.ShowInfo("Project archived", _targetProject.Name);
+                    break;
+                case ConfirmActionType.Restore:
+                    await ProjectService.RestoreProjectAsync(_targetProject.Id, ProjectStatus.Active);
+                    ToastService.ShowSuccess("Project restored", _targetProject.Name);
+                    break;
+                case ConfirmActionType.Delete:
+                    await ProjectService.DeleteProjectAsync(_targetProject.Id);
+                    ToastService.ShowSuccess("Project deleted", _targetProject.Name);
+                    break;
+            }
+
+            _confirmOpen = false;
+            await LoadProjectsAsync();
+        }
+        catch (DomainException ex)
+        {
+            ToastService.ShowError("Action failed", ex.Message);
+        }
+        catch (NotFoundException ex)
+        {
+            ToastService.ShowError("Not found", ex.Message);
+            _confirmOpen = false;
+            await LoadProjectsAsync();
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+
+    private static string GetStatusTone(ProjectStatus status) => status switch
+    {
+        ProjectStatus.Active => "lime",
+        ProjectStatus.Planning => "cyan",
+        ProjectStatus.OnHold => "amber",
+        ProjectStatus.Completed => "violet",
+        _ => "neutral"
+    };
+}

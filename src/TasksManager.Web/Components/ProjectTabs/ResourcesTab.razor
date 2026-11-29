@@ -1,0 +1,588 @@
+@inject IResourceService ResourceService
+@inject IToastService Toast
+
+<div class="stack-md" data-testid="resources-tab">
+    <div class="row-between">
+        <h2 class="section-title" style="margin-bottom:0;">Resource allocations</h2>
+        <div class="row-sm">
+            <button type="button" class="btn btn-secondary btn-sm" data-testid="manage-resources-btn" @onclick="OpenCatalog">Manage Resources</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-testid="new-resource-btn" @onclick="OpenNewResource">+ New Resource</button>
+            <button type="button" class="btn btn-primary btn-sm" data-testid="allocate-resource-btn" @onclick="OpenAdd">+ Allocate resource</button>
+        </div>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="card text-muted">Loading resources...</div>
+    }
+    else if (_allocations.Count == 0)
+    {
+        <EmptyState Title="No allocations" Description="Allocate equipment, budget, licenses or hours to this project." />
+    }
+    else
+    {
+        <div class="kpi-grid">
+            <div class="metric-card">
+                <span class="metric-label">Estimated cost</span>
+                <span class="metric-value">@_allocations.Sum(a => a.EstimatedCost).ToString("N0")</span>
+                <span class="metric-sub">@_allocations.Count allocation(s)</span>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Resource</th><th>Type</th><th>Allocated</th><th>Cost</th><th>Period</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var a in _allocations)
+                    {
+                        var util = _resourcesById.GetValueOrDefault(a.ResourceId);
+                        <tr>
+                            <td>
+                                <div class="row-xs">
+                                    <span>@a.ResourceName</span>
+                                    @if (util?.IsOverAllocated == true)
+                                    {
+                                        <Badge Text="Over-allocated" Tone="red" />
+                                    }
+                                </div>
+                            </td>
+                            <td><Badge Text="@a.ResourceType.ToString()" Tone="cyan" /></td>
+                            <td>
+                                <div>@a.AllocatedAmount.ToString("0.##") @a.ResourceUnit <span class="text-xs text-muted">of @a.ResourceCapacity.ToString("0.##")</span></div>
+                                @if (util is not null)
+                                {
+                                    <div class="text-xs text-muted">@($"{util.UtilizationPercent:0.#}% used · {util.RemainingCapacity:0.##} {util.Unit} remaining")</div>
+                                }
+                            </td>
+                            <td>@a.EstimatedCost.ToString("N2")</td>
+                            <td>@ProjectUi.Date(a.StartDate) → @ProjectUi.Date(a.EndDate)</td>
+                            <td>
+                                <div class="row-xs">
+                                    <button type="button" class="btn btn-secondary btn-sm" data-testid="@($"edit-alloc-{a.Id}")" @onclick="() => OpenEdit(a)">Edit</button>
+                                    <button type="button" class="btn btn-danger btn-sm" data-testid="@($"delete-alloc-{a.Id}")" @onclick="() => PromptDeleteAllocation(a)">Delete</button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+<Modal IsOpen="_formOpen"
+       IsOpenChanged="v => { if (!_saving) _formOpen = v; }"
+       Title="@(_editing is null ? "Allocate resource" : "Edit allocation")"
+       Size="sm"
+       Closeable="!_saving"
+       CloseOnBackdropClick="!_saving">
+    <ChildContent>
+        <div class="stack-sm">
+            @if (_errors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert" data-testid="alloc-form-errors">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _errors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <FormField Label="Resource" ForId="ra-res" Required="true">
+                <select id="ra-res" class="select" @bind="_resourceId" disabled="@(_editing is not null)">
+                    <option value="@Guid.Empty">Select...</option>
+                    @foreach (var r in _resources)
+                    {
+                        <option value="@r.Id">@($"{r.Name} ({r.Type}) — {r.RemainingCapacity:0.##} {r.Unit} remaining ({r.UtilizationPercent:0.#}% used)")</option>
+                    }
+                </select>
+            </FormField>
+
+            @if (_resourceId != Guid.Empty && _resourcesById.TryGetValue(_resourceId, out var selectedUtil) && selectedUtil.IsOverAllocated)
+            {
+                <div class="alert-banner alert-warning" role="status">
+                    This resource is currently over-allocated (@($"{selectedUtil.UtilizationPercent:0.#}% used, {selectedUtil.RemainingCapacity:0.##} {selectedUtil.Unit} remaining")).
+                </div>
+            }
+
+            <FormField Label="Amount" ForId="ra-amt" Required="true">
+                <input id="ra-amt" type="number" step="0.5" min="0.01" class="input" @bind="_amount" />
+            </FormField>
+            <div class="grid-2">
+                <FormField Label="Start" ForId="ra-s"><input id="ra-s" type="date" class="input" @bind="_start" @bind:format="yyyy-MM-dd" /></FormField>
+                <FormField Label="End" ForId="ra-e"><input id="ra-e" type="date" class="input" @bind="_end" @bind:format="yyyy-MM-dd" /></FormField>
+            </div>
+            <FormField Label="Notes" ForId="ra-n"><input id="ra-n" class="input" maxlength="500" @bind="_notes" /></FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_saving" @onclick="() => _formOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveAsync">@(_saving ? "Saving..." : "Save")</button>
+    </FooterContent>
+</Modal>
+
+<Modal IsOpen="_catalogOpen"
+       IsOpenChanged="v => _catalogOpen = v"
+       Title="Manage Resources"
+       Subtitle="Create, update, or remove shared resources across projects."
+       Size="lg">
+    <HeaderExtra>
+        <button type="button" class="btn btn-primary btn-sm" data-testid="catalog-new-resource-btn" @onclick="OpenNewResource">+ New Resource</button>
+    </HeaderExtra>
+    <ChildContent>
+        <div class="stack-sm">
+            @if (!string.IsNullOrWhiteSpace(_catalogError))
+            {
+                <div class="alert-banner alert-error" role="alert" data-testid="catalog-error">@_catalogError</div>
+            }
+
+            @if (_resources.Count == 0)
+            {
+                <EmptyState Title="No resources defined" Description="Add equipment, budget, licenses, or person-hours to the resource catalog." />
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>Name</th><th>Type</th><th>Capacity</th><th>Utilization</th><th>Cost/Unit</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var r in _resources)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="row-xs">
+                                            <span>@r.Name</span>
+                                            @if (r.IsOverAllocated)
+                                            {
+                                                <Badge Text="Over-allocated" Tone="red" />
+                                            }
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(r.Notes))
+                                        {
+                                            <div class="text-xs text-muted">@r.Notes</div>
+                                        }
+                                    </td>
+                                    <td><Badge Text="@r.Type.ToString()" Tone="cyan" /></td>
+                                    <td>@r.Capacity.ToString("0.##") @r.Unit</td>
+                                    <td>
+                                        <div>@($"{r.TotalAllocatedAmount:0.##} / {r.Capacity:0.##} {r.Unit}")</div>
+                                        <div class="text-xs text-muted">@($"{r.UtilizationPercent:0.#}% used · {r.RemainingCapacity:0.##} left")</div>
+                                    </td>
+                                    <td>@r.CostPerUnit.ToString("N2")</td>
+                                    <td>
+                                        <div class="row-xs">
+                                            <button type="button" class="btn btn-secondary btn-sm" data-testid="@($"edit-resource-{r.Id}")" @onclick="() => OpenEditResource(r)">Edit</button>
+                                            <button type="button" class="btn btn-danger btn-sm" data-testid="@($"delete-resource-{r.Id}")" @onclick="() => PromptDeleteResource(r)">Delete</button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" @onclick="() => _catalogOpen = false">Close</button>
+    </FooterContent>
+</Modal>
+
+<Modal IsOpen="_resFormOpen"
+       IsOpenChanged="v => { if (!_resSaving) _resFormOpen = v; }"
+       Title="@(_editingResourceId.HasValue ? "Edit Resource" : "New Resource")"
+       Size="md"
+       Closeable="!_resSaving"
+       CloseOnBackdropClick="!_resSaving">
+    <ChildContent>
+        <div class="stack-sm">
+            @if (_resErrors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert" data-testid="resource-form-errors">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _resErrors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <div class="grid-2">
+                <FormField Label="Name" ForId="res-name" Required="true">
+                    <input id="res-name" class="input" maxlength="120" @bind="_resName" />
+                </FormField>
+                <FormField Label="Type" ForId="res-type">
+                    <select id="res-type" class="select" @bind="_resType">
+                        @foreach (var t in Enum.GetValues<ResourceType>())
+                        {
+                            <option value="@t">@t</option>
+                        }
+                    </select>
+                </FormField>
+            </div>
+            <div class="grid-3">
+                <FormField Label="Capacity" ForId="res-cap" Required="true">
+                    <input id="res-cap" type="number" step="0.5" min="0" class="input" @bind="_resCapacity" />
+                </FormField>
+                <FormField Label="Unit" ForId="res-unit" Required="true">
+                    <input id="res-unit" class="input" maxlength="30" placeholder="e.g. hours, seats, USD" @bind="_resUnit" />
+                </FormField>
+                <FormField Label="Cost per unit" ForId="res-cost">
+                    <input id="res-cost" type="number" step="0.01" min="0" class="input" @bind="_resCost" />
+                </FormField>
+            </div>
+            <FormField Label="Notes" ForId="res-notes">
+                <textarea id="res-notes" class="textarea" rows="3" maxlength="1000" @bind="_resNotes"></textarea>
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_resSaving" @onclick="() => _resFormOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_resSaving" @onclick="SaveResourceAsync">@(_resSaving ? "Saving..." : "Save Resource")</button>
+    </FooterContent>
+</Modal>
+
+<ConfirmDialog IsOpen="_confirmOpen"
+               IsOpenChanged="v => _confirmOpen = v"
+               Title="@(_confirmKind == ConfirmKind.DeleteAllocation ? "Delete Allocation" : "Delete Resource")"
+               Message="@ConfirmMessage"
+               ConfirmText="Delete"
+               IsDanger="true"
+               IsBusy="_confirmBusy"
+               OnConfirm="ExecuteDeleteAsync" />
+
+@code {
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public int RefreshToken { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private enum ConfirmKind { DeleteAllocation, DeleteResource }
+
+    private Guid _loadedId;
+    private int _loadedRefreshToken = -1;
+    private bool _loading = true;
+    private IReadOnlyList<ResourceAllocationDto> _allocations = [];
+    private IReadOnlyList<ResourceUtilizationDto> _resources = [];
+    private Dictionary<Guid, ResourceUtilizationDto> _resourcesById = [];
+
+    private bool _formOpen;
+    private bool _saving;
+    private ResourceAllocationDto? _editing;
+    private Guid _resourceId;
+    private decimal _amount = 1m;
+    private DateTime? _start;
+    private DateTime? _end;
+    private string? _notes;
+    private List<string> _errors = [];
+
+    private bool _catalogOpen;
+    private string? _catalogError;
+    private bool _resFormOpen;
+    private bool _resSaving;
+    private Guid? _editingResourceId;
+    private string _resName = string.Empty;
+    private ResourceType _resType = ResourceType.Equipment;
+    private decimal _resCapacity = 1m;
+    private string _resUnit = string.Empty;
+    private decimal _resCost;
+    private string? _resNotes;
+    private List<string> _resErrors = [];
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private ConfirmKind _confirmKind;
+    private Guid _confirmId;
+    private string _confirmName = string.Empty;
+
+    private string ConfirmMessage => _confirmKind == ConfirmKind.DeleteAllocation
+        ? $"Delete allocation for \"{_confirmName}\" from this project?"
+        : $"Delete resource \"{_confirmName}\" from the catalog?";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId != ProjectId || _loadedRefreshToken != RefreshToken)
+        {
+            if (_loadedId != ProjectId)
+            {
+                _loading = true;
+                _formOpen = false;
+                _editing = null;
+                _errors = [];
+                _catalogOpen = false;
+                _catalogError = null;
+                _resFormOpen = false;
+                _editingResourceId = null;
+                _resErrors = [];
+                _confirmOpen = false;
+                _confirmId = Guid.Empty;
+                _confirmName = string.Empty;
+            }
+            _loadedId = ProjectId;
+            _loadedRefreshToken = RefreshToken;
+            await ReloadAsync(notifyParent: false);
+        }
+    }
+
+    private async Task ReloadAsync(bool notifyParent)
+    {
+        _allocations = await ResourceService.GetProjectAllocationsAsync(ProjectId);
+        _resources = await ResourceService.GetResourcesWithUtilizationAsync();
+        _resourcesById = _resources.ToDictionary(r => r.Id);
+        _loading = false;
+        if (notifyParent && OnChanged.HasDelegate)
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private void OpenAdd()
+    {
+        _editing = null;
+        _resourceId = Guid.Empty;
+        _amount = 1m;
+        _start = null;
+        _end = null;
+        _notes = null;
+        _errors = [];
+        _formOpen = true;
+    }
+
+    private void OpenEdit(ResourceAllocationDto a)
+    {
+        _editing = a;
+        _resourceId = a.ResourceId;
+        _amount = a.AllocatedAmount;
+        _start = a.StartDate?.Date;
+        _end = a.EndDate?.Date;
+        _notes = a.Notes;
+        _errors = [];
+        _formOpen = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving)
+        {
+            return;
+        }
+
+        _errors = [];
+        if (_resourceId == Guid.Empty)
+        {
+            _errors.Add("Select a resource.");
+        }
+        if (_amount <= 0m)
+        {
+            _errors.Add("Amount must be greater than zero.");
+        }
+        if (_errors.Count > 0)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var req = new SaveResourceAllocationRequest(
+                _resourceId,
+                _amount,
+                ToUtcDate(_start),
+                ToUtcDate(_end),
+                string.IsNullOrWhiteSpace(_notes) ? null : _notes.Trim());
+
+            if (_editing is null)
+            {
+                await ResourceService.AllocateResourceAsync(ProjectId, req);
+            }
+            else
+            {
+                await ResourceService.UpdateAllocationAsync(_editing.Id, req);
+            }
+
+            _formOpen = false;
+            Toast.ShowSuccess("Allocation saved");
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (DomainValidationException ex)
+        {
+            _errors = ex.Errors.Count > 0 ? ex.Errors.ToList() : [ex.Message];
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            _errors = [ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void OpenCatalog()
+    {
+        _catalogError = null;
+        _catalogOpen = true;
+    }
+
+    private void OpenNewResource()
+    {
+        _catalogError = null;
+        _editingResourceId = null;
+        _resName = string.Empty;
+        _resType = ResourceType.Equipment;
+        _resCapacity = 1m;
+        _resUnit = string.Empty;
+        _resCost = 0m;
+        _resNotes = null;
+        _resErrors = [];
+        _resFormOpen = true;
+    }
+
+    private void OpenEditResource(ResourceUtilizationDto r)
+    {
+        _catalogError = null;
+        _editingResourceId = r.Id;
+        _resName = r.Name;
+        _resType = r.Type;
+        _resCapacity = r.Capacity;
+        _resUnit = r.Unit;
+        _resCost = r.CostPerUnit;
+        _resNotes = r.Notes;
+        _resErrors = [];
+        _resFormOpen = true;
+    }
+
+    private async Task SaveResourceAsync()
+    {
+        if (_resSaving)
+        {
+            return;
+        }
+
+        _resErrors = [];
+        if (string.IsNullOrWhiteSpace(_resName))
+        {
+            _resErrors.Add("Resource name is required.");
+        }
+        if (string.IsNullOrWhiteSpace(_resUnit))
+        {
+            _resErrors.Add("Unit is required.");
+        }
+        if (_resCapacity < 0m)
+        {
+            _resErrors.Add("Capacity cannot be negative.");
+        }
+        if (_resCost < 0m)
+        {
+            _resErrors.Add("Cost per unit cannot be negative.");
+        }
+        if (_resErrors.Count > 0)
+        {
+            return;
+        }
+
+        _resSaving = true;
+        try
+        {
+            var req = new SaveResourceRequest(
+                _resName.Trim(),
+                _resType,
+                _resCapacity,
+                _resUnit.Trim(),
+                _resCost,
+                string.IsNullOrWhiteSpace(_resNotes) ? null : _resNotes.Trim());
+
+            if (_editingResourceId.HasValue)
+            {
+                await ResourceService.UpdateResourceAsync(_editingResourceId.Value, req);
+                Toast.ShowSuccess("Resource updated", req.Name);
+            }
+            else
+            {
+                await ResourceService.CreateResourceAsync(req);
+                Toast.ShowSuccess("Resource created", req.Name);
+            }
+
+            _resFormOpen = false;
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (DomainValidationException ex)
+        {
+            _resErrors = ex.Errors.Count > 0 ? ex.Errors.ToList() : [ex.Message];
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            _resErrors = [ex.Message];
+        }
+        finally
+        {
+            _resSaving = false;
+        }
+    }
+
+    private void PromptDeleteAllocation(ResourceAllocationDto a)
+    {
+        _confirmKind = ConfirmKind.DeleteAllocation;
+        _confirmId = a.Id;
+        _confirmName = a.ResourceName;
+        _confirmOpen = true;
+    }
+
+    private void PromptDeleteResource(ResourceUtilizationDto r)
+    {
+        _catalogError = null;
+        _confirmKind = ConfirmKind.DeleteResource;
+        _confirmId = r.Id;
+        _confirmName = r.Name;
+        _confirmOpen = true;
+    }
+
+    private async Task ExecuteDeleteAsync()
+    {
+        if (_confirmBusy)
+        {
+            return;
+        }
+
+        _confirmBusy = true;
+        try
+        {
+            if (_confirmKind == ConfirmKind.DeleteAllocation)
+            {
+                await ResourceService.DeleteAllocationAsync(_confirmId);
+                Toast.ShowSuccess("Allocation deleted", _confirmName);
+            }
+            else
+            {
+                await ResourceService.DeleteResourceAsync(_confirmId);
+                Toast.ShowSuccess("Resource deleted", _confirmName);
+            }
+
+            _confirmOpen = false;
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (DomainException ex)
+        {
+            if (_confirmKind == ConfirmKind.DeleteResource)
+            {
+                _catalogError = ex.Message;
+            }
+            Toast.ShowError("Delete failed", ex.Message);
+            _confirmOpen = false;
+        }
+        catch (NotFoundException ex)
+        {
+            Toast.ShowError("Not found", ex.Message);
+            _confirmOpen = false;
+            await ReloadAsync(notifyParent: true);
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+
+    private static DateTime? ToUtcDate(DateTime? value) =>
+        value.HasValue ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc) : null;
+}

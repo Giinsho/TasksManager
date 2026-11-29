@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>TasksManager.Web</RootNamespace>
+    <AssemblyName>TasksManager.Web</AssemblyName>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TasksManager.Domain\TasksManager.Domain.csproj" />
+    <ProjectReference Include="..\TasksManager.Application\TasksManager.Application.csproj" />
+    <ProjectReference Include="..\TasksManager.Infrastructure\TasksManager.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

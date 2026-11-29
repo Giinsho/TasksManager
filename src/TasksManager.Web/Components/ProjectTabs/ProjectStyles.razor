@@ -1,0 +1,34 @@
+<style>
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .seg button { background: transparent; color: var(--muted); border: 0; padding: 0.35rem 0.8rem; cursor: pointer; font: inherit; font-size: 0.8rem; transition: color 120ms ease, background-color 120ms ease; }
+    .seg button:hover { color: var(--text); }
+    .seg button.on { background: rgba(139, 92, 246, 0.25); color: var(--text); }
+
+    .kanban { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(250px, 1fr); gap: 0.9rem; overflow-x: auto; padding-bottom: 0.5rem; align-items: start; }
+    .kanban-col { background: rgba(255, 255, 255, 0.025); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.7rem; display: flex; flex-direction: column; gap: 0.6rem; min-height: 140px; transition: color 120ms ease, background-color 120ms ease; }
+    .kanban-col-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 0.85rem; border-top: 3px solid var(--col, var(--accent-violet)); padding-top: 0.5rem; }
+    .kanban-col.at-wip { border-color: var(--accent-amber); }
+    .kanban-col.over-wip { border-color: var(--accent-red); }
+    .kanban-col.drop-valid { border-style: dashed; border-color: var(--accent-violet); }
+    .kanban-col.drop-active { background-color: rgba(139, 92, 246, 0.12); border-color: var(--accent-violet); }
+    .kanban-col.drop-invalid { opacity: 0.72; }
+    .task-card { background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.6rem 0.7rem; cursor: pointer; display: flex; flex-direction: column; gap: 0.4rem; text-align: left; color: var(--text); font: inherit; width: 100%; transition: color 120ms ease, background-color 120ms ease; }
+    .task-card:hover { border-color: var(--accent-violet); }
+    .task-card.overdue { border-left: 3px solid var(--accent-red); }
+    .task-card-title { font-weight: 600; font-size: 0.88rem; }
+
+    .sort-btn { background: transparent; border: 0; color: inherit; font: inherit; font-weight: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; padding: 0; display: inline-flex; align-items: center; gap: 0.25rem; transition: color 120ms ease, background-color 120ms ease; }
+    .sort-btn:hover { color: var(--text); }
+
+    .gantt { overflow-x: auto; }
+    .gantt-inner { position: relative; min-width: 720px; }
+    .gantt-head { position: relative; height: 26px; border-bottom: 1px solid var(--border); margin-left: 220px; }
+    .gantt-tick { position: absolute; top: 0; font-size: 0.7rem; color: var(--muted); border-left: 1px solid var(--border); padding-left: 4px; height: 100%; white-space: nowrap; }
+    .gantt-row { display: flex; align-items: center; height: 34px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
+    .gantt-label { width: 220px; flex: none; font-size: 0.8rem; padding-right: 0.6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+    .gantt-track { position: relative; flex: 1; height: 100%; }
+    .gantt-bar { position: absolute; top: 7px; height: 20px; border-radius: var(--radius); font-size: 0.7rem; line-height: 20px; padding: 0 6px; color: var(--bg); font-weight: 700; overflow: hidden; white-space: nowrap; cursor: pointer; border: 0; }
+    .gantt-bar.overdue { box-shadow: 0 0 0 2px var(--accent-red); }
+    .gantt-milestone { position: absolute; top: 9px; width: 14px; height: 14px; background: var(--accent-amber); transform: rotate(45deg); border-radius: 2px; }
+    .gantt-today { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent-lime); opacity: 0.8; pointer-events: none; }
+</style>

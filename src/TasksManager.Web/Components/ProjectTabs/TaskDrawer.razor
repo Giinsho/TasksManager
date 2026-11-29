@@ -1,0 +1,680 @@
+@inject ITaskService TaskService
+@inject IPeopleService PeopleService
+@inject IProjectService ProjectService
+@inject IToastService Toast
+
+<Modal IsOpen="IsOpen"
+       IsOpenChanged="HandleOpenChanged"
+       IsDrawer="true"
+       Closeable="!_busy"
+       CloseOnBackdropClick="!_busy"
+       Title="@(_detail is null ? "Task" : _detail.Title)"
+       Subtitle="@(_detail is null ? null : $"{_detail.ProjectKey} · {_detail.StageName}")">
+    <HeaderExtra>
+        @if (_detail is not null)
+        {
+            <button type="button"
+                    class="btn btn-danger btn-sm"
+                    data-testid="delete-task-btn"
+                    disabled="@_busy"
+                    @onclick="PromptDelete">
+                Delete
+            </button>
+        }
+    </HeaderExtra>
+    <ChildContent>
+        @if (_detail is null)
+        {
+            <div class="text-muted">@(_loading ? "Loading task..." : "Task not found.")</div>
+        }
+        else
+        {
+            <div class="stack-md" data-testid="task-drawer">
+                <div class="row-sm">
+                    <Badge Text="@_detail.StageName" Color="@ProjectUi.SafeColor(_detail.StageColor)" />
+                    <PriorityPill Priority="_detail.Priority" />
+                    @if (_detail.IsOverdue) { <Badge Text="Overdue" Tone="red" /> }
+                    @if (_detail.AssigneeName is not null)
+                    {
+                        <span class="row-xs"><Avatar Name="@_detail.AssigneeName" Color="@(_detail.AssigneeColor ?? "#8b5cf6")" Size="sm" /> <span class="text-sm">@_detail.AssigneeName</span></span>
+                    }
+                    @if (_detail.ParentTaskId.HasValue)
+                    {
+                        <button type="button"
+                                class="btn btn-ghost btn-sm"
+                                data-testid="parent-task-link"
+                                disabled="@_busy"
+                                @onclick="() => OpenTaskAsync(_detail.ParentTaskId.Value)">
+                            Parent: @(_detail.ParentTaskTitle ?? "View parent")
+                        </button>
+                    }
+                </div>
+
+                <div class="row-md text-xs text-muted">
+                    @if (_detail.Duration.HasValue)
+                    {
+                        <span>Duration: @FormatDuration(_detail.Duration.Value)</span>
+                    }
+                    @if (_detail.CompletedAt.HasValue)
+                    {
+                        <span>Completed: @ProjectUi.DateTimeText(_detail.CompletedAt.Value) UTC</span>
+                    }
+                    <span>Created: @ProjectUi.DateTimeText(_detail.CreatedAt) UTC</span>
+                    <span>Updated: @ProjectUi.DateTimeText(_detail.UpdatedAt) UTC</span>
+                </div>
+
+                @if (_detail.AllowedNextStages.Count > 0)
+                {
+                    <div class="stack-xs">
+                        <span class="form-label">Move to</span>
+                        <div class="row-xs" style="flex-wrap: wrap;">
+                            @foreach (var stage in _detail.AllowedNextStages)
+                            {
+                                <button type="button"
+                                        class="btn btn-secondary btn-sm"
+                                        disabled="@_busy"
+                                        @onclick="() => MoveAsync(stage.Id)">
+                                    <span class="color-dot" style="background-color: @ProjectUi.SafeColor(stage.Color);"></span> @(stage.TransitionName ?? stage.Name)
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <div class="card stack-sm">
+                    <h3 class="section-title" style="margin-bottom:0;">Details</h3>
+                    <FormField Label="Title" ForId="td-title" Required="true">
+                        <input id="td-title" class="input" maxlength="200" @bind="_title" @bind:event="oninput" />
+                    </FormField>
+                    <FormField Label="Description" ForId="td-desc">
+                        <textarea id="td-desc" class="textarea" rows="3" maxlength="8000" @bind="_description"></textarea>
+                    </FormField>
+                    <div class="grid-2">
+                        <FormField Label="Priority" ForId="td-prio">
+                            <select id="td-prio" class="select" @bind="_priority">
+                                @foreach (var p in Enum.GetValues<TaskPriority>()) { <option value="@p">@p</option> }
+                            </select>
+                        </FormField>
+                        <FormField Label="Assignee" ForId="td-assignee">
+                            <select id="td-assignee" class="select" @bind="_assigneeId">
+                                <option value="@Guid.Empty">Unassigned</option>
+                                @foreach (var m in _members) { <option value="@m.PersonId">@m.PersonName</option> }
+                                @if (_detail.AssigneeId.HasValue && _members.All(m => m.PersonId != _detail.AssigneeId.Value))
+                                {
+                                    <option value="@_detail.AssigneeId.Value">@(_detail.AssigneeName ?? "Former member") (inactive)</option>
+                                }
+                            </select>
+                        </FormField>
+                        <FormField Label="Start" ForId="td-start"><input id="td-start" type="date" class="input" @bind="_start" @bind:format="yyyy-MM-dd" /></FormField>
+                        <FormField Label="Due" ForId="td-due"><input id="td-due" type="date" class="input" @bind="_due" @bind:format="yyyy-MM-dd" /></FormField>
+                        <FormField Label="Estimate (h)" ForId="td-est"><input id="td-est" type="number" step="0.5" min="0" class="input" @bind="_estimate" /></FormField>
+                        <FormField Label="Milestone" ForId="td-ms">
+                            <select id="td-ms" class="select" @bind="_milestoneId">
+                                <option value="@Guid.Empty">None</option>
+                                @foreach (var ms in _milestones) { <option value="@ms.Id">@ms.Name</option> }
+                            </select>
+                        </FormField>
+                    </div>
+                    <FormField Label="Tags" ForId="td-tags" Hint="Comma separated">
+                        <input id="td-tags" class="input" maxlength="500" @bind="_tags" />
+                    </FormField>
+                    @if (_error is not null) { <div class="alert-banner alert-error" data-testid="drawer-error">@_error</div> }
+                    <div><button type="button" class="btn btn-primary btn-sm" data-testid="save-task-btn" disabled="@_busy" @onclick="SaveAsync">Save changes</button></div>
+                </div>
+
+                <div class="card stack-sm">
+                    <h3 class="section-title" style="margin-bottom:0;">Subtasks (@_detail.Subtasks.Count)</h3>
+                    @foreach (var s in _detail.Subtasks)
+                    {
+                        <button type="button"
+                                class="row-between card-raised"
+                                style="width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit;"
+                                data-testid="subtask-item"
+                                disabled="@_busy"
+                                @onclick="() => OpenTaskAsync(s.Id)">
+                            <span>@s.Title</span>
+                            <Badge Text="@s.StageName" Color="@ProjectUi.SafeColor(s.StageColor)" />
+                        </button>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_subtaskError))
+                    {
+                        <div class="alert-banner alert-error" data-testid="subtask-error">@_subtaskError</div>
+                    }
+                    <div class="row-sm">
+                        <input class="input" maxlength="200" placeholder="New subtask title" data-testid="new-subtask-input" @bind="_subtaskTitle" @bind:event="oninput" />
+                        <button type="button" class="btn btn-secondary btn-sm" data-testid="add-subtask-btn" disabled="@_busy" @onclick="AddSubtaskAsync">Add</button>
+                    </div>
+                </div>
+
+                <div class="card stack-sm">
+                    <h3 class="section-title" style="margin-bottom:0;">Dependencies</h3>
+                    @foreach (var b in _detail.Blockers)
+                    {
+                        <div class="row-between card-raised" data-testid="@($"blocker-row-{b.Id}")">
+                            <span>Blocked by: @b.RelatedTaskTitle</span>
+                            <div class="row-xs">
+                                <Badge Text="@b.RelatedTaskStageName" Color="@ProjectUi.SafeColor(b.RelatedTaskStageColor)" />
+                                <button type="button"
+                                        class="btn btn-ghost btn-sm"
+                                        data-testid="remove-blocker-btn"
+                                        disabled="@_busy"
+                                        @onclick="() => RemoveBlockerAsync(b.Id)">
+                                    Remove
+                                </button>
+                            </div>
+                        </div>
+                    }
+                    @foreach (var d in _detail.Dependents)
+                    {
+                        <div class="row-between card-raised"><span>Blocks: @d.RelatedTaskTitle</span><Badge Text="@d.RelatedTaskStageName" Color="@ProjectUi.SafeColor(d.RelatedTaskStageColor)" /></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_blockerError))
+                    {
+                        <div class="alert-banner alert-error" data-testid="blocker-error">@_blockerError</div>
+                    }
+                    <div class="row-sm">
+                        <select class="select" data-testid="blocker-select" @bind="_blockerId">
+                            <option value="@Guid.Empty">Add blocker...</option>
+                            @foreach (var t in _otherTasks) { <option value="@t.Id">@t.Title</option> }
+                        </select>
+                        <button type="button" class="btn btn-secondary btn-sm" data-testid="add-blocker-btn" disabled="@_busy" @onclick="AddBlockerAsync">Add</button>
+                    </div>
+                </div>
+
+                <div class="card stack-sm">
+                    <h3 class="section-title" style="margin-bottom:0;">Time (@_detail.LoggedHours.ToString("0.#")h logged)</h3>
+                    @foreach (var te in _detail.TimeEntries)
+                    {
+                        <div class="row-between card-raised text-sm" data-testid="@($"time-entry-{te.Id}")">
+                            <span>@te.Hours.ToString("0.##")h · @(te.PersonName ?? "—") · @ProjectUi.Date(te.LoggedDate)</span>
+                            <div class="row-xs">
+                                <span class="text-muted">@te.Description</span>
+                                <button type="button"
+                                        class="btn btn-ghost btn-sm"
+                                        data-testid="delete-time-btn"
+                                        disabled="@_busy"
+                                        @onclick="() => DeleteTimeEntryAsync(te.Id)">
+                                    Delete
+                                </button>
+                            </div>
+                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_timeError))
+                    {
+                        <div class="alert-banner alert-error" data-testid="time-error">@_timeError</div>
+                    }
+                    <div class="row-sm">
+                        <input class="input" type="number" step="0.25" min="0" placeholder="Hours" data-testid="time-hours-input" @bind="_hours" style="max-width:95px;" />
+                        <select id="td-time-person" class="select" data-testid="time-person-select" @bind="_timePersonId" style="max-width:160px;">
+                            <option value="@Guid.Empty">Unspecified</option>
+                            @foreach (var m in _members) { <option value="@m.PersonId">@m.PersonName</option> }
+                        </select>
+                        <input id="td-time-date" type="date" class="input" data-testid="time-date-input" @bind="_timeDate" @bind:format="yyyy-MM-dd" style="max-width:150px;" />
+                        <input class="input" maxlength="500" placeholder="Note" data-testid="time-note-input" @bind="_timeNote" />
+                        <button type="button" class="btn btn-secondary btn-sm" data-testid="log-time-btn" disabled="@_busy" @onclick="LogTimeAsync">Log</button>
+                    </div>
+                </div>
+
+                <div class="card stack-sm">
+                    <h3 class="section-title" style="margin-bottom:0;">Comments (@_detail.Comments.Count)</h3>
+                    @foreach (var c in _detail.Comments)
+                    {
+                        <div class="card-raised stack-xs" data-testid="@($"comment-row-{c.Id}")">
+                            <div class="row-between">
+                                <div class="row-xs text-xs text-muted">
+                                    <strong>@(c.AuthorName ?? "Unknown")</strong> · @ProjectUi.DateTimeText(c.CreatedAt)
+                                    @if (c.UpdatedAt.HasValue)
+                                    {
+                                        <span>(edited)</span>
+                                    }
+                                </div>
+                                <div class="row-xs">
+                                    <button type="button"
+                                            class="btn btn-ghost btn-sm"
+                                            data-testid="edit-comment-btn"
+                                            disabled="@_busy"
+                                            @onclick="() => BeginEditComment(c)">
+                                        Edit
+                                    </button>
+                                    <button type="button"
+                                            class="btn btn-ghost btn-sm"
+                                            data-testid="delete-comment-btn"
+                                            disabled="@_busy"
+                                            @onclick="() => DeleteCommentAsync(c.Id)">
+                                        Delete
+                                    </button>
+                                </div>
+                            </div>
+                            @if (_editingCommentId == c.Id)
+                            {
+                                <div class="stack-xs">
+                                    <textarea class="textarea" rows="2" maxlength="4000" data-testid="edit-comment-input" @bind="_editingCommentBody" @bind:event="oninput"></textarea>
+                                    <div class="row-xs">
+                                        <button type="button" class="btn btn-primary btn-sm" data-testid="save-comment-btn" disabled="@_busy" @onclick="() => SaveEditCommentAsync(c.Id)">Save</button>
+                                        <button type="button" class="btn btn-secondary btn-sm" data-testid="cancel-comment-btn" disabled="@_busy" @onclick="CancelEditComment">Cancel</button>
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="text-sm">@c.Body</div>
+                            }
+                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_commentError))
+                    {
+                        <div class="alert-banner alert-error" data-testid="comment-error">@_commentError</div>
+                    }
+                    <div class="row-sm">
+                        <select class="select" data-testid="comment-author-select" @bind="_commentAuthorId" style="max-width:180px;">
+                            <option value="@Guid.Empty">Anonymous</option>
+                            @foreach (var m in _members) { <option value="@m.PersonId">@m.PersonName</option> }
+                        </select>
+                    </div>
+                    <textarea class="textarea" rows="2" maxlength="4000" placeholder="Write a comment..." data-testid="comment-input" @bind="_comment" @bind:event="oninput"></textarea>
+                    <div><button type="button" class="btn btn-secondary btn-sm" data-testid="add-comment-btn" disabled="@_busy" @onclick="AddCommentAsync">Comment</button></div>
+                </div>
+            </div>
+        }
+    </ChildContent>
+</Modal>
+
+<ConfirmDialog IsOpen="_deleteConfirmOpen"
+               IsOpenChanged="v => _deleteConfirmOpen = v"
+               Title="Delete Task"
+               Message="@($"Delete \"{_detail?.Title}\"? Subtasks will become top-level tasks and dependencies will be removed.")"
+               ConfirmText="Delete"
+               IsDanger="true"
+               IsBusy="_busy"
+               OnConfirm="DeleteTaskAsync" />
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public Guid? TaskId { get; set; }
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private Guid? _lastParamTaskId;
+    private Guid? _activeTaskId;
+    private bool _loadedOpen;
+    private bool _loading;
+    private bool _busy;
+    private bool _deleteConfirmOpen;
+    private string? _error;
+    private string? _subtaskError;
+    private string? _blockerError;
+    private string? _timeError;
+    private string? _commentError;
+    private TaskDetailDto? _detail;
+    private IReadOnlyList<ProjectMemberDto> _members = [];
+    private IReadOnlyList<MilestoneDto> _milestones = [];
+    private IReadOnlyList<TaskListItemDto> _otherTasks = [];
+
+    private string _title = string.Empty;
+    private string? _description;
+    private TaskPriority _priority;
+    private Guid _assigneeId;
+    private Guid _milestoneId;
+    private DateTime? _start;
+    private DateTime? _due;
+    private decimal? _estimate;
+    private string? _tags;
+    private string _subtaskTitle = string.Empty;
+    private Guid _blockerId;
+    private decimal _hours;
+    private Guid _timePersonId;
+    private DateTime? _timeDate = DateTime.UtcNow.Date;
+    private string? _timeNote;
+    private string _comment = string.Empty;
+    private Guid _commentAuthorId;
+    private Guid? _editingCommentId;
+    private string _editingCommentBody = string.Empty;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsOpen && TaskId.HasValue && (!_loadedOpen || _lastParamTaskId != TaskId))
+        {
+            _loadedOpen = true;
+            _lastParamTaskId = TaskId;
+            _activeTaskId = TaskId;
+            ResetSubForms();
+            await LoadAsync(reloadLookups: true, resetForm: true);
+        }
+        else if (!IsOpen && _loadedOpen)
+        {
+            _loadedOpen = false;
+            _lastParamTaskId = null;
+            _activeTaskId = null;
+            _detail = null;
+            _deleteConfirmOpen = false;
+            _error = null;
+            ResetSubForms();
+        }
+    }
+
+    private void ResetSubForms()
+    {
+        _subtaskTitle = string.Empty;
+        _subtaskError = null;
+        _blockerId = Guid.Empty;
+        _blockerError = null;
+        _hours = 0m;
+        _timeNote = null;
+        _timeDate = DateTime.UtcNow.Date;
+        _timeError = null;
+        _comment = string.Empty;
+        _commentAuthorId = Guid.Empty;
+        _commentError = null;
+        _editingCommentId = null;
+        _editingCommentBody = string.Empty;
+    }
+
+    private async Task OpenTaskAsync(Guid taskId)
+    {
+        if (_busy) { return; }
+        _activeTaskId = taskId;
+        _error = null;
+        ResetSubForms();
+        await LoadAsync(reloadLookups: false, resetForm: true);
+    }
+
+    private async Task LoadAsync(bool reloadLookups, bool resetForm)
+    {
+        if (!_activeTaskId.HasValue) { return; }
+        _loading = true;
+        _error = null;
+        _detail = await TaskService.GetTaskDetailAsync(_activeTaskId.Value);
+        if (_detail is not null)
+        {
+            if (reloadLookups)
+            {
+                _members = (await PeopleService.GetProjectMembersAsync(ProjectId, false))
+                    .Where(m => m.IsActive)
+                    .OrderBy(m => m.PersonName)
+                    .ToList();
+                _milestones = await ProjectService.GetMilestonesAsync(ProjectId);
+            }
+
+            var blockerIds = _detail.Blockers.Select(b => b.DependsOnTaskId).ToHashSet();
+            _otherTasks = (await TaskService.GetTaskListAsync(ProjectId))
+                .Where(t => t.Id != _detail.Id && !blockerIds.Contains(t.Id))
+                .ToList();
+            if (_blockerId != Guid.Empty && _otherTasks.All(t => t.Id != _blockerId))
+            {
+                _blockerId = Guid.Empty;
+            }
+
+            if (resetForm)
+            {
+                _title = _detail.Title;
+                _description = _detail.Description;
+                _priority = _detail.Priority;
+                _assigneeId = _detail.AssigneeId ?? Guid.Empty;
+                _milestoneId = _detail.MilestoneId ?? Guid.Empty;
+                _start = _detail.StartDate;
+                _due = _detail.DueDate;
+                _estimate = _detail.EstimateHours;
+                _tags = _detail.Tags;
+                _timePersonId = _detail.AssigneeId is { } aid && _members.Any(m => m.PersonId == aid)
+                    ? aid
+                    : Guid.Empty;
+                _timeDate = DateTime.UtcNow.Date;
+            }
+        }
+        _loading = false;
+    }
+
+    private async Task HandleOpenChanged(bool open)
+    {
+        if (!open && _busy) { return; }
+        await IsOpenChanged.InvokeAsync(open);
+    }
+
+    private async Task RunAsync(Func<Task> action, string? success = null, bool resetForm = false, Action<string>? setError = null)
+    {
+        if (_busy) { return; }
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+            if (success is not null) { Toast.ShowSuccess(success); }
+            await LoadAsync(reloadLookups: false, resetForm: resetForm);
+            await OnChanged.InvokeAsync();
+        }
+        catch (DomainValidationException ex)
+        {
+            var msg = ex.Errors.Count > 0 ? string.Join(" ", ex.Errors) : ex.Message;
+            if (setError is not null) { setError(msg); } else { _error = msg; }
+            Toast.ShowError("Action failed", msg);
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            if (setError is not null) { setError(ex.Message); } else { _error = ex.Message; }
+            Toast.ShowError("Action failed", ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task SaveAsync()
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        if (string.IsNullOrWhiteSpace(_title))
+        {
+            _error = "Task title is required.";
+            return Task.CompletedTask;
+        }
+
+        return RunAsync(async () =>
+        {
+            var d = _detail!;
+            await TaskService.UpdateTaskAsync(d.Id, new UpdateTaskRequest(
+                _title.Trim(),
+                string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
+                d.StageId,
+                _priority,
+                _assigneeId == Guid.Empty ? null : _assigneeId,
+                _estimate,
+                ToUtcDate(_start),
+                ToUtcDate(_due),
+                d.ParentTaskId,
+                _milestoneId == Guid.Empty ? null : _milestoneId,
+                string.IsNullOrWhiteSpace(_tags) ? null : _tags.Trim()));
+        }, "Task saved", resetForm: true);
+    }
+
+    private Task MoveAsync(Guid stageId)
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        return RunAsync(
+            () => TaskService.MoveStageAsync(_detail!.Id, new MoveTaskStageRequest(stageId)),
+            "Task moved",
+            resetForm: false);
+    }
+
+    private Task AddSubtaskAsync()
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        if (string.IsNullOrWhiteSpace(_subtaskTitle))
+        {
+            _subtaskError = "Subtask title is required.";
+            return Task.CompletedTask;
+        }
+
+        _subtaskError = null;
+        return RunAsync(async () =>
+        {
+            await TaskService.CreateTaskAsync(ProjectId, new CreateTaskRequest(_subtaskTitle.Trim(), ParentTaskId: _detail!.Id));
+            _subtaskTitle = string.Empty;
+        }, "Subtask added", setError: msg => _subtaskError = msg);
+    }
+
+    private Task AddBlockerAsync()
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        if (_blockerId == Guid.Empty)
+        {
+            _blockerError = "Select a blocker task.";
+            return Task.CompletedTask;
+        }
+
+        _blockerError = null;
+        return RunAsync(async () =>
+        {
+            await TaskService.AddDependencyAsync(_detail!.Id, _blockerId);
+            _blockerId = Guid.Empty;
+        }, "Blocker added", setError: msg => _blockerError = msg);
+    }
+
+    private Task RemoveBlockerAsync(Guid dependencyId)
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        _blockerError = null;
+        return RunAsync(() => TaskService.RemoveDependencyAsync(dependencyId), "Blocker removed", setError: msg => _blockerError = msg);
+    }
+
+    private Task LogTimeAsync()
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        if (_hours <= 0m)
+        {
+            _timeError = "Hours must be greater than zero.";
+            return Task.CompletedTask;
+        }
+
+        _timeError = null;
+        return RunAsync(async () =>
+        {
+            var loggedDate = ToUtcDate(_timeDate) ?? DateTime.UtcNow.Date;
+            await TaskService.LogTimeAsync(
+                _detail!.Id,
+                new LogTimeRequest(
+                    _hours,
+                    loggedDate,
+                    _timePersonId == Guid.Empty ? null : _timePersonId,
+                    string.IsNullOrWhiteSpace(_timeNote) ? null : _timeNote.Trim()));
+            _hours = 0m;
+            _timeNote = null;
+        }, "Time logged", setError: msg => _timeError = msg);
+    }
+
+    private Task DeleteTimeEntryAsync(Guid timeEntryId)
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        _timeError = null;
+        return RunAsync(() => TaskService.DeleteTimeEntryAsync(timeEntryId), "Time entry deleted", setError: msg => _timeError = msg);
+    }
+
+    private Task AddCommentAsync()
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        if (string.IsNullOrWhiteSpace(_comment))
+        {
+            _commentError = "Comment cannot be empty.";
+            return Task.CompletedTask;
+        }
+
+        _commentError = null;
+        return RunAsync(async () =>
+        {
+            await TaskService.AddCommentAsync(
+                _detail!.Id,
+                new AddCommentRequest(_comment.Trim(), _commentAuthorId == Guid.Empty ? null : _commentAuthorId));
+            _comment = string.Empty;
+        }, "Comment added", setError: msg => _commentError = msg);
+    }
+
+    private void BeginEditComment(CommentDto comment)
+    {
+        if (_busy) { return; }
+        _editingCommentId = comment.Id;
+        _editingCommentBody = comment.Body;
+        _commentError = null;
+    }
+
+    private void CancelEditComment()
+    {
+        _editingCommentId = null;
+        _editingCommentBody = string.Empty;
+        _commentError = null;
+    }
+
+    private Task SaveEditCommentAsync(Guid commentId)
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        if (string.IsNullOrWhiteSpace(_editingCommentBody))
+        {
+            _commentError = "Comment cannot be empty.";
+            return Task.CompletedTask;
+        }
+
+        _commentError = null;
+        return RunAsync(async () =>
+        {
+            await TaskService.EditCommentAsync(commentId, _editingCommentBody.Trim());
+            _editingCommentId = null;
+            _editingCommentBody = string.Empty;
+        }, "Comment updated", setError: msg => _commentError = msg);
+    }
+
+    private Task DeleteCommentAsync(Guid commentId)
+    {
+        if (_busy || _detail is null) { return Task.CompletedTask; }
+        _commentError = null;
+        if (_editingCommentId == commentId)
+        {
+            _editingCommentId = null;
+            _editingCommentBody = string.Empty;
+        }
+        return RunAsync(() => TaskService.DeleteCommentAsync(commentId), "Comment deleted", setError: msg => _commentError = msg);
+    }
+
+    private void PromptDelete()
+    {
+        if (_busy || _detail is null) { return; }
+        _deleteConfirmOpen = true;
+    }
+
+    private async Task DeleteTaskAsync()
+    {
+        if (_busy || _detail is null) { return; }
+        _busy = true;
+        _error = null;
+        try
+        {
+            var title = _detail.Title;
+            await TaskService.DeleteTaskAsync(_detail.Id);
+            _deleteConfirmOpen = false;
+            Toast.ShowSuccess("Task deleted", title);
+            await IsOpenChanged.InvokeAsync(false);
+            await OnChanged.InvokeAsync();
+        }
+        catch (NotFoundException ex)
+        {
+            _deleteConfirmOpen = false;
+            Toast.ShowError("Delete failed", ex.Message);
+            await IsOpenChanged.InvokeAsync(false);
+            await OnChanged.InvokeAsync();
+        }
+        catch (DomainException ex)
+        {
+            _deleteConfirmOpen = false;
+            _error = ex.Message;
+            Toast.ShowError("Delete failed", ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static DateTime? ToUtcDate(DateTime? value) =>
+        value.HasValue ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc) : null;
+
+    private static string FormatDuration(TimeSpan d) =>
+        d.TotalDays >= 1d ? $"{d.TotalDays:0.#}d" : $"{d.TotalHours:0.#}h";
+}

@@ -1,0 +1,176 @@
+@inject IWorkflowService WorkflowService
+@inject IToastService ToastService
+
+<Modal IsOpen="IsOpen"
+       IsOpenChanged="HandleIsOpenChanged"
+       Title="Import Workflow JSON"
+       Subtitle="Paste workflow export JSON or upload a .json file to create a reusable template."
+       Size="lg"
+       Closeable="!_busy"
+       CloseOnBackdropClick="!_busy">
+    <ChildContent>
+        <div class="stack-md">
+            @if (_validationResult is not null)
+            {
+                @if (_validationResult.IsValid)
+                {
+                    <div class="alert-banner alert-info" role="status" data-testid="import-valid-banner">
+                        Workflow JSON is valid and ready to import.
+                    </div>
+                }
+                else
+                {
+                    <div class="alert-banner alert-error" role="alert" data-testid="import-errors-banner">
+                        <strong>Validation Errors:</strong>
+                        <ul style="margin: 0.35rem 0 0; padding-left: 1.15rem;">
+                            @foreach (var err in _validationResult.Errors)
+                            {
+                                <li>@err</li>
+                            }
+                        </ul>
+                    </div>
+                }
+            }
+
+            @if (_errors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _errors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <FormField Label="Upload JSON File (optional)" ForId="wf-import-file">
+                <InputFile id="wf-import-file" accept=".json,application/json" OnChange="HandleFileSelectedAsync" />
+            </FormField>
+
+            <FormField Label="Override Workflow Name (optional)" ForId="wf-import-name" Hint="Leave blank to keep the name inside the JSON.">
+                <input id="wf-import-name" class="input" maxlength="120" @bind="_overrideName" />
+            </FormField>
+
+            <FormField Label="Workflow JSON" ForId="wf-import-json" Required="true">
+                <textarea id="wf-import-json"
+                          class="textarea mono"
+                          style="min-height: 220px;"
+                          placeholder='{"schemaVersion":1,"name":"Custom Flow","stages":[...],"transitions":[...]}'
+                          @bind="_json"></textarea>
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_busy" @onclick="CloseAsync">
+            Cancel
+        </button>
+        <button type="button" class="btn btn-secondary" data-testid="validate-import-btn" disabled="@_busy" @onclick="ValidateJson">
+            Validate JSON
+        </button>
+        <button type="button" class="btn btn-primary" data-testid="confirm-import-btn" disabled="@_busy" @onclick="ImportAsync">
+            @(_busy ? "Importing..." : "Import Workflow")
+        </button>
+    </FooterContent>
+</Modal>
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public EventCallback<WorkflowDetailDto> OnImported { get; set; }
+
+    private bool _wasOpen;
+    private string _json = string.Empty;
+    private string? _overrideName;
+    private WorkflowValidationResult? _validationResult;
+    private List<string> _errors = [];
+    private bool _busy;
+
+    protected override void OnParametersSet()
+    {
+        if (IsOpen && !_wasOpen)
+        {
+            _wasOpen = true;
+            _json = string.Empty;
+            _overrideName = null;
+            _validationResult = null;
+            _errors.Clear();
+        }
+        else if (!IsOpen)
+        {
+            _wasOpen = false;
+        }
+    }
+
+    private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _errors.Clear();
+        _validationResult = null;
+        try
+        {
+            using var stream = e.File.OpenReadStream(maxAllowedSize: 512 * 1024);
+            using var reader = new StreamReader(stream);
+            _json = await reader.ReadToEndAsync();
+        }
+        catch (Exception ex)
+        {
+            _errors = [$"Unable to read file: {ex.Message}"];
+        }
+    }
+
+    private void ValidateJson()
+    {
+        _errors.Clear();
+        _validationResult = WorkflowService.ValidateImportJson(_json);
+    }
+
+    private async Task ImportAsync()
+    {
+        _errors.Clear();
+        _validationResult = null;
+        _busy = true;
+        try
+        {
+            var imported = await WorkflowService.ImportWorkflowJsonAsync(
+                _json,
+                string.IsNullOrWhiteSpace(_overrideName) ? null : _overrideName.Trim());
+
+            ToastService.ShowSuccess("Workflow imported", imported.Name);
+            await CloseAsync();
+            if (OnImported.HasDelegate)
+            {
+                await OnImported.InvokeAsync(imported);
+            }
+        }
+        catch (DomainValidationException ex)
+        {
+            _validationResult = new WorkflowValidationResult(false, ex.Errors);
+            ToastService.ShowError("Import validation failed", ex.Message);
+        }
+        catch (DomainException ex)
+        {
+            _errors = [ex.Message];
+            ToastService.ShowError("Cannot import workflow", ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task HandleIsOpenChanged(bool open)
+    {
+        if (IsOpenChanged.HasDelegate)
+        {
+            await IsOpenChanged.InvokeAsync(open);
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (IsOpenChanged.HasDelegate)
+        {
+            await IsOpenChanged.InvokeAsync(false);
+        }
+    }
+}

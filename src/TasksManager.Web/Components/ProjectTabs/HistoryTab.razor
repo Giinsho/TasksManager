@@ -1,0 +1,165 @@
+@inject IChangeLogService ChangeLogService
+
+<div class="stack-md" data-testid="history-tab">
+    <div class="filter-bar">
+        <div style="min-width: 170px;">
+            <select class="select" data-testid="history-entity-filter" @bind="_entityTypeFilter">
+                <option value="">All entities</option>
+                @{
+                    var entityTypes = _entries.Select(e => e.EntityType).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                }
+                @if (!string.IsNullOrEmpty(_entityTypeFilter) && !entityTypes.Contains(_entityTypeFilter, StringComparer.Ordinal))
+                {
+                    <option value="@_entityTypeFilter">@_entityTypeFilter</option>
+                }
+                @foreach (var entityType in entityTypes)
+                {
+                    <option value="@entityType">@entityType</option>
+                }
+            </select>
+        </div>
+        <div style="min-width: 150px;">
+            <select class="select" data-testid="history-action-filter" @bind="_actionFilter">
+                <option value="">All actions</option>
+                @foreach (var action in Enum.GetValues<AuditAction>())
+                {
+                    <option value="@action">@action</option>
+                }
+            </select>
+        </div>
+        <div class="filter-bar-grow"></div>
+        <button type="button"
+                class="btn btn-secondary btn-sm"
+                data-testid="history-refresh-btn"
+                disabled="@_refreshing"
+                @onclick="RefreshAsync">
+            @(_refreshing ? "Refreshing..." : "Refresh")
+        </button>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="card text-muted">Loading history...</div>
+    }
+    else if (_entries.Count == 0)
+    {
+        <EmptyState Title="No history yet" Description="Changes to this project's tasks and settings are recorded here." />
+    }
+    else
+    {
+        var filtered = FilteredEntries;
+        @if (filtered.Count == 0)
+        {
+            <EmptyState Title="No matching history" Description="No loaded history entries match the selected filters." />
+        }
+        else
+        {
+            <div class="card activity-list">
+                @foreach (var e in filtered)
+                {
+                    <div class="activity-item stack-xs">
+                        <div class="row-sm">
+                            <Badge Text="@e.Action.ToString()" Tone="@ProjectUi.ActionTone(e.Action)" />
+                            <strong>@e.EntityType</strong>
+                            <span class="text-sm">@e.Summary</span>
+                        </div>
+                        <div class="text-xs text-muted">@(e.ActorName ?? "System") · @ProjectUi.DateTimeText(e.Timestamp)</div>
+                        @if (e.FieldDiffs.Count > 0)
+                        {
+                            <div class="text-xs mono">
+                                @foreach (var d in e.FieldDiffs)
+                                {
+                                    <div>@d.FieldName: <span class="text-danger">@(d.OldValue ?? "∅")</span> → <span class="text-success">@(d.NewValue ?? "∅")</span></div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+        @if (_take < MaxEntries && _entries.Count >= _take)
+        {
+            <div>
+                <button type="button" class="btn btn-secondary btn-sm" data-testid="history-load-more-btn" @onclick="MoreAsync">
+                    Load more
+                </button>
+            </div>
+        }
+        else if (_take >= MaxEntries && _entries.Count >= MaxEntries)
+        {
+            <div class="text-xs text-muted" data-testid="history-capped-hint">
+                Showing the most recent @MaxEntries entries.
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public int RefreshToken { get; set; }
+
+    private const int MaxEntries = 500;
+
+    private Guid _loadedId;
+    private int _loadedRefreshToken = -1;
+    private bool _loading = true;
+    private bool _refreshing;
+    private int _take = 50;
+    private string _entityTypeFilter = string.Empty;
+    private string _actionFilter = string.Empty;
+    private IReadOnlyList<ChangeLogDto> _entries = [];
+
+    private IReadOnlyList<ChangeLogDto> FilteredEntries => _entries
+        .Where(e =>
+            (string.IsNullOrEmpty(_entityTypeFilter) || string.Equals(e.EntityType, _entityTypeFilter, StringComparison.Ordinal)) &&
+            (string.IsNullOrEmpty(_actionFilter) || string.Equals(e.Action.ToString(), _actionFilter, StringComparison.Ordinal)))
+        .ToList();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId != ProjectId || _loadedRefreshToken != RefreshToken)
+        {
+            if (_loadedId != ProjectId)
+            {
+                _take = 50;
+                _entityTypeFilter = string.Empty;
+                _actionFilter = string.Empty;
+                _loading = true;
+            }
+            _loadedId = ProjectId;
+            _loadedRefreshToken = RefreshToken;
+            await ReloadAsync();
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _entries = await ChangeLogService.GetProjectHistoryAsync(ProjectId, _take);
+        _loading = false;
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_refreshing)
+        {
+            return;
+        }
+
+        _refreshing = true;
+        try
+        {
+            await ReloadAsync();
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+    }
+
+    private async Task MoreAsync()
+    {
+        _take = Math.Min(_take + 50, MaxEntries);
+        await ReloadAsync();
+    }
+}

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>TasksManager.Application</RootNamespace>
+    <AssemblyName>TasksManager.Application</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TasksManager.Domain\TasksManager.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

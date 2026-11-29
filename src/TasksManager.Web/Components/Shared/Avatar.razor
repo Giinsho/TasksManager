@@ -1,0 +1,33 @@
+<span class="avatar avatar-@Size"
+      data-testid="avatar"
+      title="@(Title ?? Name)"
+      style="background-color: @SafeColor;">
+    @ComputeInitials(Name)
+</span>
+
+@code {
+    [Parameter] public string? Name { get; set; }
+    [Parameter] public string Color { get; set; } = "#8b5cf6";
+    [Parameter] public string Size { get; set; } = "md";
+    [Parameter] public string? Title { get; set; }
+
+    private string SafeColor => string.IsNullOrWhiteSpace(Color) ? "#8b5cf6" : Color.Trim();
+
+    private static string ComputeInitials(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "?";
+        }
+
+        var parts = name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 1)
+        {
+            return parts[0].Length >= 2
+                ? parts[0][..2].ToUpperInvariant()
+                : parts[0].ToUpperInvariant();
+        }
+
+        return string.Concat(char.ToUpperInvariant(parts[0][0]), char.ToUpperInvariant(parts[^1][0]));
+    }
+}

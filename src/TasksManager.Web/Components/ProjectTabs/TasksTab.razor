@@ -1,0 +1,632 @@
+@inject ITaskService TaskService
+@inject IPeopleService PeopleService
+@inject IProjectService ProjectService
+@inject IToastService Toast
+
+<div class="stack-md" data-testid="tasks-tab">
+    <div class="filter-bar">
+        <div class="seg">
+            <button type="button" class="@(_view == "board" ? "on" : "")" data-testid="view-board-btn" @onclick='() => SetViewAsync("board")'>Board</button>
+            <button type="button" class="@(_view == "list" ? "on" : "")" data-testid="view-list-btn" @onclick='() => SetViewAsync("list")'>List</button>
+        </div>
+        <div class="filter-bar-grow">
+            <input class="input" type="search" data-testid="tasks-search" placeholder="Search tasks..." value="@_search" @oninput="OnSearchAsync" />
+        </div>
+        <select class="select" style="width: auto; min-width: 130px;" data-testid="filter-stage" value="@_filterStageId" @onchange="OnStageFilterAsync">
+            <option value="@Guid.Empty">All stages</option>
+            @if (_board is not null)
+            {
+                @foreach (var col in _board.Columns.OrderBy(c => c.Order))
+                {
+                    <option value="@col.StageId">@col.Name</option>
+                }
+            }
+        </select>
+        <select class="select" style="width: auto; min-width: 130px;" data-testid="filter-priority" value="@_filterPriorityValue" @onchange="OnPriorityFilterAsync">
+            <option value="">All priorities</option>
+            @foreach (var p in Enum.GetValues<TaskPriority>())
+            {
+                <option value="@p">@p</option>
+            }
+        </select>
+        <select class="select" style="width: auto; min-width: 140px;" data-testid="filter-assignee" value="@_filterAssigneeId" @onchange="OnAssigneeFilterAsync">
+            <option value="@Guid.Empty">All assignees</option>
+            @foreach (var m in DistinctMembers())
+            {
+                <option value="@m.PersonId">@m.PersonName</option>
+            }
+        </select>
+        <select class="select" style="width: auto; min-width: 140px;" data-testid="filter-milestone" value="@_filterMilestoneId" @onchange="OnMilestoneFilterAsync">
+            <option value="@Guid.Empty">All milestones</option>
+            @foreach (var ms in _milestones)
+            {
+                <option value="@ms.Id">@ms.Name</option>
+            }
+        </select>
+        <label class="checkbox-label"><input type="checkbox" data-testid="filter-overdue" checked="@_overdueOnly" @onchange="OnOverdueAsync" /><span>Overdue only</span></label>
+        <button type="button" class="btn btn-primary btn-sm" data-testid="new-task-btn" @onclick="OpenNewTaskModal">+ New Task</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_boardError))
+    {
+        <div class="alert-banner alert-error" data-testid="board-error">@_boardError</div>
+    }
+
+    @if (_loading)
+    {
+        <div class="card text-muted">Loading tasks...</div>
+    }
+    else if (_board is null)
+    {
+        <EmptyState Title="No board" Description="This project's board could not be loaded." />
+    }
+    else if (_view == "board")
+    {
+        <div class="kanban">
+            @foreach (var col in _board.Columns.Where(c => _filterStageId == Guid.Empty || c.StageId == _filterStageId).OrderBy(c => c.Order))
+            {
+                var tasks = FilterBoardCards(col.Tasks).ToList();
+                var colClass = GetColumnClasses(col);
+                <div class="@colClass"
+                     style="--col: @ProjectUi.SafeColor(col.Color);"
+                     data-stage-id="@col.StageId"
+                     data-testid="@($"board-col-{col.StageId}")"
+                     @ondragover="() => HandleDragOver(col.StageId)"
+                     @ondragover:preventDefault="true"
+                     @ondragleave="() => HandleDragLeave(col.StageId)"
+                     @ondrop="() => HandleDropAsync(col.StageId)">
+                    <div class="kanban-col-head">
+                        <span>@col.Name</span>
+                        @if (col.WipLimit.HasValue)
+                        {
+                            <Badge Text="@($"{col.TaskCount} / {col.WipLimit}")"
+                                   Tone="@(col.IsOverWipLimit ? "red" : col.IsAtWipLimit ? "amber" : "neutral")"
+                                   CssClass="wip-badge" />
+                        }
+                        else
+                        {
+                            <Badge Text="@col.TaskCount.ToString()" Tone="neutral" />
+                        }
+                    </div>
+                    @foreach (var t in tasks)
+                    {
+                        <button type="button"
+                                class="task-card @(t.IsOverdue ? "overdue" : "")"
+                                draggable="true"
+                                data-task-id="@t.Id"
+                                data-testid="@($"task-card-{t.Id}")"
+                                @ondragstart="() => HandleDragStart(t)"
+                                @ondragend="HandleDragEnd"
+                                @onclick="() => Open(t.Id)">
+                            <span class="task-card-title">@t.Title</span>
+                            <span class="row-between">
+                                <PriorityPill Priority="t.Priority" />
+                                @if (t.AssigneeName is not null) { <Avatar Name="@t.AssigneeName" Color="@(t.AssigneeColor ?? "#8b5cf6")" Size="xs" /> }
+                            </span>
+                            <span class="row-xs text-xs text-muted">
+                                @if (t.DueDate.HasValue) { <span>Due @ProjectUi.Date(t.DueDate)</span> }
+                                @if (t.SubtaskCount > 0) { <span>· @t.CompletedSubtaskCount/@t.SubtaskCount sub</span> }
+                                @if (t.BlockerCount > 0) { <span>· ⛔ @t.BlockerCount</span> }
+                                @if (t.CommentCount > 0) { <span>· 💬 @t.CommentCount</span> }
+                            </span>
+                        </button>
+                    }
+                    @if (tasks.Count == 0) { <span class="text-xs text-muted">No tasks</span> }
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        @if (_listLoading)
+        {
+            <div class="card text-muted">Loading task list...</div>
+        }
+        else if (_listItems.Count == 0)
+        {
+            <EmptyState Title="No tasks" Description="Create a task or adjust the filters." />
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="data-table" data-testid="tasks-list-table">
+                    <thead>
+                        <tr>
+                            <th><button type="button" class="sort-btn" data-testid="sort-order" @onclick='() => ToggleSortAsync("Order")'># @SortIndicator("Order")</button></th>
+                            <th><button type="button" class="sort-btn" data-testid="sort-title" @onclick='() => ToggleSortAsync("Title")'>Title @SortIndicator("Title")</button></th>
+                            <th><button type="button" class="sort-btn" data-testid="sort-stage" @onclick='() => ToggleSortAsync("Stage")'>Stage @SortIndicator("Stage")</button></th>
+                            <th><button type="button" class="sort-btn" data-testid="sort-priority" @onclick='() => ToggleSortAsync("Priority")'>Priority @SortIndicator("Priority")</button></th>
+                            <th>Assignee</th>
+                            <th><button type="button" class="sort-btn" data-testid="sort-duedate" @onclick='() => ToggleSortAsync("DueDate")'>Due @SortIndicator("DueDate")</button></th>
+                            <th><button type="button" class="sort-btn" data-testid="sort-estimatehours" @onclick='() => ToggleSortAsync("EstimateHours")'>Est. @SortIndicator("EstimateHours")</button></th>
+                            <th><button type="button" class="sort-btn" data-testid="sort-loggedhours" @onclick='() => ToggleSortAsync("LoggedHours")'>Logged @SortIndicator("LoggedHours")</button></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var t in _listItems)
+                        {
+                            <tr style="cursor:pointer;" data-testid="@($"task-row-{t.Id}")" @onclick="() => Open(t.Id)">
+                                <td class="mono text-xs text-muted">@t.Order</td>
+                                <td>@t.Title @if (t.IsOverdue) { <Badge Text="Overdue" Tone="red" /> }</td>
+                                <td><Badge Text="@t.StageName" Color="@ProjectUi.SafeColor(t.StageColor)" /></td>
+                                <td><PriorityPill Priority="t.Priority" /></td>
+                                <td>@(t.AssigneeName ?? "—")</td>
+                                <td>@ProjectUi.Date(t.DueDate)</td>
+                                <td>@(t.EstimateHours.HasValue ? $"{t.EstimateHours:0.#}h" : "—")</td>
+                                <td>@($"{t.LoggedHours:0.#}h")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+</div>
+
+<Modal IsOpen="_newOpen" IsOpenChanged="v => _newOpen = v" Title="New Task" Size="md" Closeable="!_creating" CloseOnBackdropClick="!_creating">
+    <ChildContent>
+        <div class="stack-sm">
+            @if (!string.IsNullOrWhiteSpace(_newError))
+            {
+                <div class="alert-banner alert-error" data-testid="new-task-error">@_newError</div>
+            }
+            <FormField Label="Title" ForId="nt-title" Required="true">
+                <input id="nt-title" class="input" maxlength="200" @bind="_newTitle" @bind:event="oninput" />
+            </FormField>
+            <FormField Label="Description" ForId="nt-desc">
+                <textarea id="nt-desc" class="textarea" rows="3" maxlength="8000" @bind="_newDescription"></textarea>
+            </FormField>
+            <div class="grid-2">
+                <FormField Label="Stage" ForId="nt-stage">
+                    <select id="nt-stage" class="select" @bind="_newStageId">
+                        <option value="@Guid.Empty">Default (first stage)</option>
+                        @if (_board is not null)
+                        {
+                            @foreach (var col in _board.Columns.OrderBy(c => c.Order))
+                            {
+                                <option value="@col.StageId">@col.Name</option>
+                            }
+                        }
+                    </select>
+                </FormField>
+                <FormField Label="Priority" ForId="nt-prio">
+                    <select id="nt-prio" class="select" @bind="_newPriority">
+                        @foreach (var p in Enum.GetValues<TaskPriority>()) { <option value="@p">@p</option> }
+                    </select>
+                </FormField>
+                <FormField Label="Assignee" ForId="nt-assignee">
+                    <select id="nt-assignee" class="select" @bind="_newAssigneeId">
+                        <option value="@Guid.Empty">Unassigned</option>
+                        @foreach (var m in _members.Where(m => m.IsActive).OrderBy(m => m.PersonName))
+                        {
+                            <option value="@m.PersonId">@m.PersonName</option>
+                        }
+                    </select>
+                </FormField>
+                <FormField Label="Milestone" ForId="nt-ms">
+                    <select id="nt-ms" class="select" @bind="_newMilestoneId">
+                        <option value="@Guid.Empty">None</option>
+                        @foreach (var ms in _milestones)
+                        {
+                            <option value="@ms.Id">@ms.Name</option>
+                        }
+                    </select>
+                </FormField>
+                <FormField Label="Start date" ForId="nt-start">
+                    <input id="nt-start" type="date" class="input" @bind="_newStart" @bind:format="yyyy-MM-dd" />
+                </FormField>
+                <FormField Label="Due date" ForId="nt-due">
+                    <input id="nt-due" type="date" class="input" @bind="_newDue" @bind:format="yyyy-MM-dd" />
+                </FormField>
+                <FormField Label="Estimate (h)" ForId="nt-est">
+                    <input id="nt-est" type="number" step="0.5" min="0" class="input" @bind="_newEstimate" />
+                </FormField>
+                <FormField Label="Tags" ForId="nt-tags" Hint="Comma separated">
+                    <input id="nt-tags" class="input" maxlength="500" @bind="_newTags" />
+                </FormField>
+            </div>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_creating" @onclick="() => _newOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" data-testid="create-task-submit" disabled="@_creating" @onclick="CreateAsync">Create</button>
+    </FooterContent>
+</Modal>
+
+<TaskDrawer IsOpen="_drawerOpen" IsOpenChanged="v => _drawerOpen = v" TaskId="_selectedId" ProjectId="ProjectId" OnChanged="HandleDrawerChangedAsync" />
+
+@code {
+    [Parameter, EditorRequired] public Guid ProjectId { get; set; }
+    [Parameter] public int RefreshToken { get; set; }
+    [Parameter] public string InitialView { get; set; } = "board";
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private Guid _loadedId;
+    private int _loadedRefreshToken = -1;
+    private string? _appliedInitialView;
+    private bool _loading = true;
+    private bool _listLoading;
+    private bool _moving;
+    private ProjectBoardDto? _board;
+    private IReadOnlyList<TaskListItemDto> _listItems = [];
+    private IReadOnlyList<ProjectMemberDto> _members = [];
+    private IReadOnlyList<MilestoneDto> _milestones = [];
+
+    private string _view = "board";
+    private string _search = string.Empty;
+    private Guid _filterStageId;
+    private string _filterPriorityValue = string.Empty;
+    private TaskPriority? _filterPriority;
+    private Guid _filterAssigneeId;
+    private Guid _filterMilestoneId;
+    private bool _overdueOnly;
+    private string _sortBy = "Order";
+    private bool _sortDescending;
+
+    private string? _boardError;
+    private Guid? _draggedTaskId;
+    private Guid? _dragSourceStageId;
+    private Guid? _dragOverStageId;
+
+    private bool _newOpen;
+    private bool _creating;
+    private string _newTitle = string.Empty;
+    private string? _newDescription;
+    private Guid _newStageId;
+    private TaskPriority _newPriority = TaskPriority.Medium;
+    private Guid _newAssigneeId;
+    private Guid _newMilestoneId;
+    private DateTime? _newStart;
+    private DateTime? _newDue;
+    private decimal? _newEstimate;
+    private string? _newTags;
+    private string? _newError;
+
+    private bool _drawerOpen;
+    private Guid? _selectedId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var normalizedView = string.Equals(InitialView, "list", StringComparison.OrdinalIgnoreCase) ? "list" : "board";
+        var idChanged = _loadedId != ProjectId;
+        var viewChangedToList = false;
+
+        if (idChanged || _appliedInitialView != normalizedView)
+        {
+            _view = normalizedView;
+            _appliedInitialView = normalizedView;
+            viewChangedToList = !idChanged && _loadedRefreshToken == RefreshToken && _view == "list";
+        }
+
+        if (idChanged || _loadedRefreshToken != RefreshToken)
+        {
+            if (idChanged)
+            {
+                _loading = true;
+                _search = string.Empty;
+                _filterStageId = Guid.Empty;
+                _filterPriorityValue = string.Empty;
+                _filterPriority = null;
+                _filterAssigneeId = Guid.Empty;
+                _filterMilestoneId = Guid.Empty;
+                _overdueOnly = false;
+                _sortBy = "Order";
+                _sortDescending = false;
+                _boardError = null;
+                _draggedTaskId = null;
+                _dragSourceStageId = null;
+                _dragOverStageId = null;
+                _newOpen = false;
+                _newError = null;
+                _drawerOpen = false;
+                _selectedId = null;
+            }
+            _loadedId = ProjectId;
+            _loadedRefreshToken = RefreshToken;
+            await ReloadAsync(notifyParent: false);
+        }
+        else if (viewChangedToList)
+        {
+            await LoadListAsync();
+        }
+    }
+
+    private async Task ReloadAsync(bool notifyParent)
+    {
+        _board = await TaskService.GetBoardAsync(ProjectId);
+        _members = await PeopleService.GetProjectMembersAsync(ProjectId, includeLeft: true);
+        _milestones = await ProjectService.GetMilestonesAsync(ProjectId);
+        if (_view == "list")
+        {
+            await LoadListAsync();
+        }
+        _loading = false;
+        if (notifyParent)
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private async Task LoadListAsync()
+    {
+        _listLoading = true;
+        _listItems = await TaskService.GetTaskListAsync(ProjectId, BuildFilterRequest());
+        _listLoading = false;
+    }
+
+    private TaskFilterRequest BuildFilterRequest() => new(
+        Search: string.IsNullOrWhiteSpace(_search) ? null : _search.Trim(),
+        StageId: _filterStageId == Guid.Empty ? null : _filterStageId,
+        Priority: _filterPriority,
+        AssigneeId: _filterAssigneeId == Guid.Empty ? null : _filterAssigneeId,
+        MilestoneId: _filterMilestoneId == Guid.Empty ? null : _filterMilestoneId,
+        OverdueOnly: _overdueOnly,
+        SortBy: _sortBy,
+        SortDescending: _sortDescending);
+
+    private IEnumerable<TaskCardDto> FilterBoardCards(IEnumerable<TaskCardDto> tasks)
+    {
+        var q = tasks;
+        if (!string.IsNullOrWhiteSpace(_search))
+        {
+            var term = _search.Trim();
+            q = q.Where(t => t.Title.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || (t.Tags?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+        if (_filterPriority.HasValue)
+        {
+            q = q.Where(t => t.Priority == _filterPriority.Value);
+        }
+        if (_filterAssigneeId != Guid.Empty)
+        {
+            q = q.Where(t => t.AssigneeId == _filterAssigneeId);
+        }
+        if (_filterMilestoneId != Guid.Empty)
+        {
+            q = q.Where(t => t.MilestoneId == _filterMilestoneId);
+        }
+        if (_overdueOnly)
+        {
+            q = q.Where(t => t.IsOverdue);
+        }
+        return q;
+    }
+
+    private IEnumerable<ProjectMemberDto> DistinctMembers() =>
+        _members
+            .GroupBy(m => m.PersonId)
+            .Select(g => g.OrderByDescending(m => m.IsActive).First())
+            .OrderBy(m => m.PersonName);
+
+    private async Task SetViewAsync(string view)
+    {
+        _view = view;
+        if (view == "list")
+        {
+            await LoadListAsync();
+        }
+    }
+
+    private async Task OnSearchAsync(ChangeEventArgs e)
+    {
+        _search = e.Value?.ToString() ?? string.Empty;
+        if (_view == "list") { await LoadListAsync(); }
+    }
+
+    private async Task OnStageFilterAsync(ChangeEventArgs e)
+    {
+        _filterStageId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : Guid.Empty;
+        if (_view == "list") { await LoadListAsync(); }
+    }
+
+    private async Task OnPriorityFilterAsync(ChangeEventArgs e)
+    {
+        _filterPriorityValue = e.Value?.ToString() ?? string.Empty;
+        _filterPriority = Enum.TryParse<TaskPriority>(_filterPriorityValue, out var p) ? p : null;
+        if (_view == "list") { await LoadListAsync(); }
+    }
+
+    private async Task OnAssigneeFilterAsync(ChangeEventArgs e)
+    {
+        _filterAssigneeId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : Guid.Empty;
+        if (_view == "list") { await LoadListAsync(); }
+    }
+
+    private async Task OnMilestoneFilterAsync(ChangeEventArgs e)
+    {
+        _filterMilestoneId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : Guid.Empty;
+        if (_view == "list") { await LoadListAsync(); }
+    }
+
+    private async Task OnOverdueAsync(ChangeEventArgs e)
+    {
+        _overdueOnly = e.Value is bool b && b;
+        if (_view == "list") { await LoadListAsync(); }
+    }
+
+    private async Task ToggleSortAsync(string sortBy)
+    {
+        if (string.Equals(_sortBy, sortBy, StringComparison.OrdinalIgnoreCase))
+        {
+            _sortDescending = !_sortDescending;
+        }
+        else
+        {
+            _sortBy = sortBy;
+            _sortDescending = false;
+        }
+        await LoadListAsync();
+    }
+
+    private string SortIndicator(string column)
+    {
+        if (!string.Equals(_sortBy, column, StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+        return _sortDescending ? "▼" : "▲";
+    }
+
+    private string GetColumnClasses(BoardColumnDto col)
+    {
+        var classes = new List<string> { "kanban-col" };
+        if (col.IsOverWipLimit)
+        {
+            classes.Add("over-wip");
+        }
+        else if (col.IsAtWipLimit)
+        {
+            classes.Add("at-wip");
+        }
+
+        if (_dragSourceStageId.HasValue && _dragSourceStageId.Value != col.StageId)
+        {
+            classes.Add(IsValidDropTarget(col.StageId) ? "drop-valid" : "drop-invalid");
+            if (_dragOverStageId == col.StageId)
+            {
+                classes.Add("drop-active");
+            }
+        }
+
+        return string.Join(' ', classes);
+    }
+
+    private bool IsValidDropTarget(Guid targetStageId) =>
+        _dragSourceStageId.HasValue
+        && _board is not null
+        && _board.AllowedTransitions.Any(tr => tr.FromStageId == _dragSourceStageId.Value && tr.ToStageId == targetStageId);
+
+    private void HandleDragStart(TaskCardDto task)
+    {
+        _draggedTaskId = task.Id;
+        _dragSourceStageId = task.StageId;
+        _dragOverStageId = null;
+        _boardError = null;
+    }
+
+    private void HandleDragOver(Guid stageId)
+    {
+        if (_dragSourceStageId.HasValue && _dragSourceStageId.Value != stageId)
+        {
+            _dragOverStageId = stageId;
+        }
+    }
+
+    private void HandleDragLeave(Guid stageId)
+    {
+        if (_dragOverStageId == stageId)
+        {
+            _dragOverStageId = null;
+        }
+    }
+
+    private void HandleDragEnd()
+    {
+        _draggedTaskId = null;
+        _dragSourceStageId = null;
+        _dragOverStageId = null;
+    }
+
+    private async Task HandleDropAsync(Guid targetStageId)
+    {
+        var taskId = _draggedTaskId;
+        var sourceStageId = _dragSourceStageId;
+        HandleDragEnd();
+
+        if (!taskId.HasValue || !sourceStageId.HasValue || sourceStageId.Value == targetStageId || _moving)
+        {
+            return;
+        }
+
+        _moving = true;
+        _boardError = null;
+        try
+        {
+            await TaskService.MoveStageAsync(taskId.Value, new MoveTaskStageRequest(targetStageId));
+            Toast.ShowSuccess("Task moved");
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (Exception ex) when (ex is WorkflowTransitionException or WipLimitExceededException or DomainException or NotFoundException)
+        {
+            _boardError = ex.Message;
+            Toast.ShowError("Cannot move task", ex.Message);
+        }
+        finally
+        {
+            _moving = false;
+        }
+    }
+
+    private void Open(Guid id)
+    {
+        _selectedId = id;
+        _drawerOpen = true;
+    }
+
+    private Task HandleDrawerChangedAsync() => ReloadAsync(notifyParent: true);
+
+    private void OpenNewTaskModal()
+    {
+        _newTitle = string.Empty;
+        _newDescription = null;
+        _newStageId = Guid.Empty;
+        _newPriority = TaskPriority.Medium;
+        _newAssigneeId = Guid.Empty;
+        _newMilestoneId = Guid.Empty;
+        _newStart = null;
+        _newDue = null;
+        _newEstimate = null;
+        _newTags = null;
+        _newError = null;
+        _newOpen = true;
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_creating) { return; }
+        if (string.IsNullOrWhiteSpace(_newTitle))
+        {
+            _newError = "Title is required.";
+            return;
+        }
+
+        _creating = true;
+        _newError = null;
+        try
+        {
+            var title = _newTitle.Trim();
+            await TaskService.CreateTaskAsync(
+                ProjectId,
+                new CreateTaskRequest(
+                    title,
+                    StageId: _newStageId == Guid.Empty ? null : _newStageId,
+                    Priority: _newPriority,
+                    Description: string.IsNullOrWhiteSpace(_newDescription) ? null : _newDescription.Trim(),
+                    AssigneeId: _newAssigneeId == Guid.Empty ? null : _newAssigneeId,
+                    EstimateHours: _newEstimate,
+                    StartDate: ToUtcDate(_newStart),
+                    DueDate: ToUtcDate(_newDue),
+                    MilestoneId: _newMilestoneId == Guid.Empty ? null : _newMilestoneId,
+                    Tags: string.IsNullOrWhiteSpace(_newTags) ? null : _newTags.Trim()));
+
+            Toast.ShowSuccess("Task created", title);
+            _newOpen = false;
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (DomainValidationException ex)
+        {
+            _newError = ex.Errors.Count > 0 ? string.Join(" ", ex.Errors) : ex.Message;
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            _newError = ex.Message;
+        }
+        finally
+        {
+            _creating = false;
+        }
+    }
+
+    private static DateTime? ToUtcDate(DateTime? value) =>
+        value.HasValue ? DateTime.SpecifyKind(value.Value.Date, DateTimeKind.Utc) : null;
+}

@@ -1,0 +1,35 @@
+<div class="form-field @(HasError ? "has-error" : "")">
+    @if (!string.IsNullOrWhiteSpace(Label))
+    {
+        <label class="form-label" for="@ForId">
+            <span>@Label</span>
+            @if (Required)
+            {
+                <span class="form-required" aria-hidden="true">*</span>
+            }
+        </label>
+    }
+
+    @ChildContent
+
+    @if (!string.IsNullOrWhiteSpace(Hint) && !HasError)
+    {
+        <span class="form-hint">@Hint</span>
+    }
+
+    @if (HasError)
+    {
+        <span class="form-error" role="alert">@Error</span>
+    }
+</div>
+
+@code {
+    [Parameter] public string Label { get; set; } = string.Empty;
+    [Parameter] public string? ForId { get; set; }
+    [Parameter] public bool Required { get; set; }
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool HasError => !string.IsNullOrWhiteSpace(Error);
+}

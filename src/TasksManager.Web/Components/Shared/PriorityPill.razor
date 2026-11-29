@@ -1,0 +1,15 @@
+<span class="priority-pill priority-@Priority.ToString().ToLowerInvariant() @CssClass"
+      data-testid="priority-pill"
+      data-priority="@Priority">
+    @if (ShowIcon)
+    {
+        <span class="priority-dot" aria-hidden="true"></span>
+    }
+    <span>@Priority</span>
+</span>
+
+@code {
+    [Parameter] public TaskPriority Priority { get; set; } = TaskPriority.Medium;
+    [Parameter] public bool ShowIcon { get; set; } = true;
+    [Parameter] public string? CssClass { get; set; }
+}

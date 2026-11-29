@@ -1,0 +1,121 @@
+@if (IsOpen)
+{
+    <div @ref="_backdropRef"
+         class="modal-backdrop @(IsDrawer ? "drawer-backdrop" : "")"
+         role="dialog"
+         aria-modal="true"
+         aria-label="@Title"
+         tabindex="-1"
+         @onkeydown="HandleKeyDown"
+         @onclick="HandleBackdropClick">
+        <div class="@(IsDrawer ? "drawer-dialog" : $"modal-dialog modal-{Size}")"
+             @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title">@Title</h2>
+                    @if (!string.IsNullOrWhiteSpace(Subtitle))
+                    {
+                        <p class="modal-subtitle">@Subtitle</p>
+                    }
+                </div>
+                <div class="row-sm">
+                    @if (HeaderExtra is not null)
+                    {
+                        @HeaderExtra
+                    }
+                    <button type="button"
+                            class="btn btn-ghost btn-icon"
+                            data-testid="modal-close"
+                            aria-label="Close"
+                            disabled="@(!Closeable)"
+                            @onclick="CloseAsync">
+                        ✕
+                    </button>
+                </div>
+            </div>
+
+            <div class="modal-body">
+                @ChildContent
+            </div>
+
+            @if (FooterContent is not null)
+            {
+                <div class="modal-footer">
+                    @FooterContent
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public bool IsDrawer { get; set; }
+    [Parameter] public string Size { get; set; } = "md";
+    [Parameter] public bool Closeable { get; set; } = true;
+    [Parameter] public bool CloseOnBackdropClick { get; set; } = true;
+    [Parameter] public RenderFragment? HeaderExtra { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? FooterContent { get; set; }
+
+    private ElementReference _backdropRef;
+    private bool _wasOpen;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (IsOpen && !_wasOpen)
+        {
+            _wasOpen = true;
+            try
+            {
+                await _backdropRef.FocusAsync();
+            }
+            catch (Exception)
+            {
+                // Ignore focus failures in non-interactive or disconnected renderers.
+            }
+        }
+        else if (!IsOpen)
+        {
+            _wasOpen = false;
+        }
+    }
+
+    private async Task HandleBackdropClick()
+    {
+        if (Closeable && CloseOnBackdropClick)
+        {
+            await CloseAsync();
+        }
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs args)
+    {
+        if (Closeable && args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!Closeable)
+        {
+            return;
+        }
+
+        if (IsOpenChanged.HasDelegate)
+        {
+            await IsOpenChanged.InvokeAsync(false);
+        }
+
+        if (OnClose.HasDelegate)
+        {
+            await OnClose.InvokeAsync();
+        }
+    }
+}

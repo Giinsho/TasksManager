@@ -1,0 +1,350 @@
+@inject IQualityService QualityService
+@inject ITaskService TaskService
+@inject IToastService Toast
+
+<div class="stack-md" data-testid="tests-tab">
+    <div class="filter-bar">
+        <div style="min-width:170px;">
+            <select class="select"
+                    data-testid="tests-status-filter"
+                    value="@(_filter?.ToString() ?? string.Empty)"
+                    @onchange="OnFilter">
+                <option value="">All statuses</option>
+                @foreach (var s in Enum.GetValues<TestCaseStatus>()) { <option value="@s">@s</option> }
+            </select>
+        </div>
+        <div class="filter-bar-grow"></div>
+        <button type="button" class="btn btn-primary btn-sm" data-testid="new-test-btn" @onclick="OpenAdd">+ New Test Case</button>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="card text-muted">Loading tests...</div>
+    }
+    else if (_tests.Count == 0)
+    {
+        <EmptyState Title="No test cases" Description="Track what needs testing and its status." />
+    }
+    else
+    {
+        <div class="row-xs" data-testid="tests-status-summary">
+            @foreach (var s in Enum.GetValues<TestCaseStatus>())
+            {
+                var count = _tests.Count(t => t.Status == s);
+                @if (count > 0)
+                {
+                    <Badge Text="@($"{s}: {count}")" Tone="@ProjectUi.TestTone(s)" />
+                }
+            }
+        </div>
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Name</th><th>Target</th><th>Status</th><th>Task</th><th>Updated</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var t in _tests)
+                    {
+                        <tr>
+                            <td>
+                                <div>@t.Name</div>
+                                @if (!string.IsNullOrWhiteSpace(t.Notes))
+                                {
+                                    <div class="text-xs text-muted">@t.Notes</div>
+                                }
+                            </td>
+                            <td class="mono text-sm">@t.Target</td>
+                            <td>
+                                <div class="row-xs">
+                                    <Badge Text="@t.Status.ToString()" Tone="@ProjectUi.TestTone(t.Status)" />
+                                    <select class="select"
+                                            style="width: auto; min-width: 120px;"
+                                            data-testid="@($"test-status-{t.Id}")"
+                                            @key="@($"{t.Id}:{t.Status}:{_statusRenderVersion}")"
+                                            value="@t.Status"
+                                            @onchange="e => SetStatusAsync(t, e)">
+                                        @foreach (var s in Enum.GetValues<TestCaseStatus>()) { <option value="@s">@s</option> }
+                                    </select>
+                                </div>
+                            </td>
+                            <td>@(t.TaskTitle ?? "—")</td>
+                            <td>@ProjectUi.Date(t.UpdatedAt)</td>
+                            <td>
+                                <div class="row-xs">
+                                    <button type="button" class="btn btn-secondary btn-sm" data-testid="@($"edit-test-{t.Id}")" @onclick="() => OpenEdit(t)">Edit</button>
+                                    <button type="button" class="btn btn-danger btn-sm" data-testid="@($"delete-test-{t.Id}")" @onclick="() => PromptDelete(t)">Delete</button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+<Modal IsOpen="_formOpen"
+       IsOpenChanged="v => { if (!_saving) _formOpen = v; }"
+       Title="@(_editing is null ? "New test case" : "Edit test case")"
+       Size="md"
+       Closeable="!_saving"
+       CloseOnBackdropClick="!_saving">
+    <ChildContent>
+        <div class="stack-sm">
+            @if (_errors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert" data-testid="test-form-errors">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _errors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <FormField Label="Name" ForId="tc-name" Required="true">
+                <input id="tc-name" class="input" maxlength="200" @bind="_name" />
+            </FormField>
+            <FormField Label="Target" ForId="tc-target" Required="true" Hint="File, class or feature under test">
+                <input id="tc-target" class="input" maxlength="300" @bind="_target" />
+            </FormField>
+            <div class="grid-2">
+                <FormField Label="Status" ForId="tc-status">
+                    <select id="tc-status" class="select" @bind="_status">
+                        @foreach (var s in Enum.GetValues<TestCaseStatus>()) { <option value="@s">@s</option> }
+                    </select>
+                </FormField>
+                <FormField Label="Related Task (optional)" ForId="tc-task">
+                    <select id="tc-task" class="select" @bind="_taskIdString">
+                        <option value="">None</option>
+                        @if (_editing?.TaskId is Guid existingTaskId && _tasks.All(tk => tk.Id != existingTaskId))
+                        {
+                            <option value="@existingTaskId">@(_editing.TaskTitle ?? existingTaskId.ToString())</option>
+                        }
+                        @foreach (var task in _tasks)
+                        {
+                            <option value="@task.Id">@task.Title</option>
+                        }
+                    </select>
+                </FormField>
+            </div>
+            <FormField Label="Notes" ForId="tc-notes">
+                <textarea id="tc-notes" class="textarea" rows="3" maxlength="2000" @bind="_notes"></textarea>
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_saving" @onclick="() => _formOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_saving" @onclick="SaveAsync">@(_saving ? "Saving..." : "Save")</button>
+    </FooterContent>
+</Modal>
+
+<ConfirmDialog IsOpen="_confirmOpen"
+               IsOpenChanged="v => _confirmOpen = v"
+               Title="Delete Test Case"
+               Message="@($"Delete test case \"{_deleteTarget?.Name}\"?")"
+               ConfirmText="Delete"
+               IsDanger="true"
+               IsBusy="_confirmBusy"
+               OnConfirm="DeleteAsync" />
+
+@code {
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public int RefreshToken { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private Guid _loadedId;
+    private int _loadedRefreshToken = -1;
+    private bool _loading = true;
+    private int _statusRenderVersion;
+    private TestCaseStatus? _filter;
+    private IReadOnlyList<TestCaseDto> _tests = [];
+    private IReadOnlyList<TaskListItemDto> _tasks = [];
+
+    private bool _formOpen;
+    private bool _saving;
+    private TestCaseDto? _editing;
+    private string _name = string.Empty;
+    private string _target = string.Empty;
+    private TestCaseStatus _status = TestCaseStatus.ToWrite;
+    private string _taskIdString = string.Empty;
+    private string? _notes;
+    private List<string> _errors = [];
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private TestCaseDto? _deleteTarget;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId != ProjectId || _loadedRefreshToken != RefreshToken)
+        {
+            if (_loadedId != ProjectId)
+            {
+                _filter = null;
+                _loading = true;
+                _formOpen = false;
+                _editing = null;
+                _errors = [];
+                _confirmOpen = false;
+                _deleteTarget = null;
+            }
+            _loadedId = ProjectId;
+            _loadedRefreshToken = RefreshToken;
+            await ReloadAsync(notifyParent: false);
+        }
+    }
+
+    private async Task ReloadAsync(bool notifyParent)
+    {
+        _tests = await QualityService.GetTestCasesAsync(ProjectId, _filter);
+        _tasks = await TaskService.GetTaskListAsync(ProjectId);
+        _loading = false;
+        if (notifyParent && OnChanged.HasDelegate)
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private async Task OnFilter(ChangeEventArgs e)
+    {
+        _filter = Enum.TryParse<TestCaseStatus>(e.Value?.ToString(), out var s) ? s : null;
+        await ReloadAsync(notifyParent: false);
+    }
+
+    private async Task SetStatusAsync(TestCaseDto t, ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<TestCaseStatus>(e.Value?.ToString(), out var s))
+        {
+            return;
+        }
+
+        try
+        {
+            await QualityService.UpdateTestCaseStatusAsync(t.Id, s);
+            Toast.ShowSuccess("Status updated", $"{t.Name} → {s}");
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            Toast.ShowError("Update failed", ex.Message);
+            _statusRenderVersion++;
+            await ReloadAsync(notifyParent: true);
+        }
+    }
+
+    private void OpenAdd()
+    {
+        _editing = null;
+        _name = string.Empty;
+        _target = string.Empty;
+        _status = TestCaseStatus.ToWrite;
+        _taskIdString = string.Empty;
+        _notes = null;
+        _errors = [];
+        _formOpen = true;
+    }
+
+    private void OpenEdit(TestCaseDto t)
+    {
+        _editing = t;
+        _name = t.Name;
+        _target = t.Target;
+        _status = t.Status;
+        _taskIdString = t.TaskId?.ToString() ?? string.Empty;
+        _notes = t.Notes;
+        _errors = [];
+        _formOpen = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving)
+        {
+            return;
+        }
+
+        _errors = [];
+        if (string.IsNullOrWhiteSpace(_name))
+        {
+            _errors.Add("Test case name is required.");
+        }
+        if (string.IsNullOrWhiteSpace(_target))
+        {
+            _errors.Add("Target is required.");
+        }
+        if (_errors.Count > 0)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            Guid? taskId = Guid.TryParse(_taskIdString, out var parsed) ? parsed : null;
+            var req = new SaveTestCaseRequest(
+                _name.Trim(),
+                _target.Trim(),
+                _status,
+                taskId,
+                string.IsNullOrWhiteSpace(_notes) ? null : _notes.Trim());
+
+            if (_editing is null)
+            {
+                await QualityService.CreateTestCaseAsync(ProjectId, req);
+            }
+            else
+            {
+                await QualityService.UpdateTestCaseAsync(_editing.Id, req);
+            }
+
+            _formOpen = false;
+            Toast.ShowSuccess("Test case saved");
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (DomainValidationException ex)
+        {
+            _errors = ex.Errors.Count > 0 ? ex.Errors.ToList() : [ex.Message];
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            _errors = [ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void PromptDelete(TestCaseDto t)
+    {
+        _deleteTarget = t;
+        _confirmOpen = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_confirmBusy || _deleteTarget is null)
+        {
+            return;
+        }
+
+        _confirmBusy = true;
+        try
+        {
+            await QualityService.DeleteTestCaseAsync(_deleteTarget.Id);
+            Toast.ShowSuccess("Test case deleted", _deleteTarget.Name);
+            _confirmOpen = false;
+            await ReloadAsync(notifyParent: true);
+        }
+        catch (Exception ex) when (ex is DomainException or NotFoundException)
+        {
+            Toast.ShowError("Delete failed", ex.Message);
+            _confirmOpen = false;
+            await ReloadAsync(notifyParent: true);
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+}

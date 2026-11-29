@@ -1,0 +1,440 @@
+@inject IWorkflowService WorkflowService
+@inject IToastService ToastService
+
+<div class="card stack-md" data-testid="workflow-editor">
+    <div class="row-between">
+        <div>
+            <h2 class="section-title" style="margin-bottom: 0.15rem;">
+                @(Workflow is null ? "Create Workflow" : $"Edit Workflow: {Workflow.Name}")
+            </h2>
+            @if (Workflow is not null)
+            {
+                <span class="text-xs text-muted">
+                    Used by @Workflow.ProjectCount project(s) · Updated @Workflow.UpdatedAt.ToString("yyyy-MM-dd HH:mm") UTC
+                </span>
+            }
+        </div>
+        <div class="row-sm">
+            @if (OnCancelled.HasDelegate)
+            {
+                <button type="button" class="btn btn-secondary btn-sm" disabled="@_saving" @onclick="OnCancelled">
+                    Cancel
+                </button>
+            }
+            <button type="button"
+                    class="btn btn-primary btn-sm"
+                    data-testid="save-workflow-btn"
+                    disabled="@_saving"
+                    @onclick="SaveAsync">
+                @(_saving ? "Saving..." : "Save Workflow")
+            </button>
+        </div>
+    </div>
+
+    @if (_errors.Count > 0)
+    {
+        <div class="alert-banner alert-error" role="alert" data-testid="workflow-editor-errors">
+            <ul style="margin: 0; padding-left: 1.15rem;">
+                @foreach (var err in _errors)
+                {
+                    <li>@err</li>
+                }
+            </ul>
+        </div>
+    }
+
+    <div class="grid-2">
+        <FormField Label="Workflow Name" ForId="wf-name" Required="true">
+            <input id="wf-name"
+                   class="input"
+                   maxlength="120"
+                   placeholder="e.g. Software Delivery"
+                   @bind="_name" />
+        </FormField>
+
+        <FormField Label="Template Visibility" ForId="wf-template">
+            <label class="checkbox-label" style="margin-top: 0.45rem;">
+                <input id="wf-template" type="checkbox" @bind="_isTemplate" />
+                <span>Available as reusable workflow template</span>
+            </label>
+        </FormField>
+    </div>
+
+    <FormField Label="Description" ForId="wf-desc">
+        <textarea id="wf-desc"
+                  class="textarea"
+                  maxlength="1000"
+                  placeholder="Describe intended project types and stage semantics..."
+                  @bind="_description"></textarea>
+    </FormField>
+
+    <div class="stack-sm">
+        <div class="row-between">
+            <h3 class="section-title" style="margin-bottom: 0;">Stages (@_stages.Count)</h3>
+            <button type="button"
+                    class="btn btn-secondary btn-sm"
+                    data-testid="add-stage-btn"
+                    @onclick="AddStage">
+                + Add Stage
+            </button>
+        </div>
+
+        @if (_stages.Count == 0)
+        {
+            <EmptyState Title="No stages yet"
+                        Description="A workflow needs at least one stage."
+                        ActionText="+ Add Stage"
+                        OnAction="AddStage" />
+        }
+        else
+        {
+            <div class="stack-xs">
+                @for (var i = 0; i < _stages.Count; i++)
+                {
+                    var index = i;
+                    var stage = _stages[index];
+                    <div @key="stage.TempKey" class="stage-row" data-testid="stage-row">
+                        <input class="input"
+                               aria-label="Stage name"
+                               placeholder="Stage name"
+                               maxlength="80"
+                               @bind="stage.Name" />
+
+                        <select class="select" aria-label="Stage category" @bind="stage.Category">
+                            @foreach (var cat in Enum.GetValues<StageCategory>())
+                            {
+                                <option value="@cat">@cat</option>
+                            }
+                        </select>
+
+                        <div class="row-xs" style="flex-wrap: nowrap;">
+                            <span class="color-dot" style="background-color: @stage.Color;"></span>
+                            <input class="input mono"
+                                   aria-label="Stage color"
+                                   maxlength="7"
+                                   placeholder="#8b5cf6"
+                                   @bind="stage.Color" />
+                        </div>
+
+                        <input type="number"
+                               min="1"
+                               class="input"
+                               aria-label="WIP limit"
+                               placeholder="WIP"
+                               @bind="stage.WipLimit" />
+
+                        <div class="row-xs" style="flex-wrap: nowrap; justify-content: flex-end;">
+                            <button type="button"
+                                    class="btn btn-ghost btn-icon btn-sm"
+                                    title="Move up"
+                                    disabled="@(index == 0)"
+                                    @onclick="() => MoveStage(index, -1)">
+                                ↑
+                            </button>
+                            <button type="button"
+                                    class="btn btn-ghost btn-icon btn-sm"
+                                    title="Move down"
+                                    disabled="@(index == _stages.Count - 1)"
+                                    @onclick="() => MoveStage(index, 1)">
+                                ↓
+                            </button>
+                            <button type="button"
+                                    class="btn btn-danger btn-sm"
+                                    data-testid="remove-stage-btn"
+                                    @onclick="() => RemoveStage(stage)">
+                                Remove
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    @if (_stages.Count > 1)
+    {
+        <div class="stack-sm">
+            <h3 class="section-title" style="margin-bottom: 0;">Allowed Transitions (From → To)</h3>
+            <p class="text-xs text-muted" style="margin-bottom: 0.25rem;">
+                Checked cells allow moving a task directly from the row stage to the column stage.
+            </p>
+            <div class="table-wrap">
+                <table class="transition-matrix" data-testid="transition-matrix">
+                    <thead>
+                        <tr>
+                            <th>From \ To</th>
+                            @foreach (var toStage in _stages)
+                            {
+                                <th>@(string.IsNullOrWhiteSpace(toStage.Name) ? "(unnamed)" : toStage.Name)</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var fromStage in _stages)
+                        {
+                            <tr>
+                                <td class="row-label">@(string.IsNullOrWhiteSpace(fromStage.Name) ? "(unnamed)" : fromStage.Name)</td>
+                                @foreach (var toStage in _stages)
+                                {
+                                    <td>
+                                        @if (fromStage.TempKey == toStage.TempKey)
+                                        {
+                                            <span class="text-muted">—</span>
+                                        }
+                                        else
+                                        {
+                                            var isChecked = IsTransitionAllowed(fromStage.TempKey, toStage.TempKey);
+                                            <input type="checkbox"
+                                                   aria-label="Allow transition from @fromStage.Name to @toStage.Name"
+                                                   checked="@isChecked"
+                                                   @onchange="e => SetTransition(fromStage.TempKey, toStage.TempKey, e.Value is bool b && b)" />
+                                        }
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public WorkflowDetailDto? Workflow { get; set; }
+    [Parameter] public EventCallback<WorkflowDetailDto> OnSaved { get; set; }
+    [Parameter] public EventCallback OnCancelled { get; set; }
+
+    private sealed class EditableStage
+    {
+        public Guid TempKey { get; } = Guid.NewGuid();
+        public Guid? Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public StageCategory Category { get; set; } = StageCategory.InProgress;
+        public string Color { get; set; } = "#8b5cf6";
+        public int? WipLimit { get; set; }
+    }
+
+    private bool _initialized;
+    private Guid? _loadedId;
+    private DateTime? _loadedUpdatedAt;
+
+    private string _name = string.Empty;
+    private string? _description;
+    private bool _isTemplate = true;
+    private List<EditableStage> _stages = [];
+    private Dictionary<(Guid FromKey, Guid ToKey), string?> _transitions = [];
+    private List<string> _errors = [];
+    private bool _saving;
+
+    protected override void OnParametersSet()
+    {
+        if (!_initialized || _loadedId != Workflow?.Id || _loadedUpdatedAt != Workflow?.UpdatedAt)
+        {
+            _initialized = true;
+            _loadedId = Workflow?.Id;
+            _loadedUpdatedAt = Workflow?.UpdatedAt;
+            LoadFromWorkflow(Workflow);
+        }
+    }
+
+    private void LoadFromWorkflow(WorkflowDetailDto? wf)
+    {
+        _errors.Clear();
+        _stages.Clear();
+        _transitions.Clear();
+
+        if (wf is null)
+        {
+            _name = string.Empty;
+            _description = null;
+            _isTemplate = true;
+
+            var s1 = new EditableStage { Name = "To Do", Category = StageCategory.Todo, Color = "#22d3ee" };
+            var s2 = new EditableStage { Name = "In Progress", Category = StageCategory.InProgress, Color = "#8b5cf6", WipLimit = 3 };
+            var s3 = new EditableStage { Name = "Done", Category = StageCategory.Done, Color = "#a3e635" };
+            _stages.AddRange([s1, s2, s3]);
+            _transitions[(s1.TempKey, s2.TempKey)] = "Start";
+            _transitions[(s2.TempKey, s3.TempKey)] = "Complete";
+            return;
+        }
+
+        _name = wf.Name;
+        _description = wf.Description;
+        _isTemplate = wf.IsTemplate;
+
+        var keyMap = new Dictionary<Guid, Guid>();
+        foreach (var stage in wf.Stages.OrderBy(s => s.Order))
+        {
+            var editable = new EditableStage
+            {
+                Id = stage.Id,
+                Name = stage.Name,
+                Category = stage.Category,
+                Color = stage.Color,
+                WipLimit = stage.WipLimit
+            };
+            _stages.Add(editable);
+            keyMap[stage.Id] = editable.TempKey;
+        }
+
+        foreach (var tr in wf.Transitions)
+        {
+            if (keyMap.TryGetValue(tr.FromStageId, out var fromKey)
+                && keyMap.TryGetValue(tr.ToStageId, out var toKey)
+                && fromKey != toKey)
+            {
+                _transitions[(fromKey, toKey)] = tr.Name;
+            }
+        }
+    }
+
+    private void AddStage()
+    {
+        _stages.Add(new EditableStage
+        {
+            Name = $"Stage {_stages.Count + 1}",
+            Category = StageCategory.InProgress,
+            Color = "#8b5cf6"
+        });
+    }
+
+    private void RemoveStage(EditableStage stage)
+    {
+        _stages.Remove(stage);
+        var keysToRemove = _transitions.Keys
+            .Where(k => k.FromKey == stage.TempKey || k.ToKey == stage.TempKey)
+            .ToList();
+        foreach (var key in keysToRemove)
+        {
+            _transitions.Remove(key);
+        }
+    }
+
+    private void MoveStage(int index, int delta)
+    {
+        var target = index + delta;
+        if (target < 0 || target >= _stages.Count)
+        {
+            return;
+        }
+
+        (_stages[index], _stages[target]) = (_stages[target], _stages[index]);
+    }
+
+    private bool IsTransitionAllowed(Guid fromKey, Guid toKey) =>
+        _transitions.ContainsKey((fromKey, toKey));
+
+    private void SetTransition(Guid fromKey, Guid toKey, bool allowed)
+    {
+        if (fromKey == toKey)
+        {
+            return;
+        }
+
+        if (allowed)
+        {
+            _transitions.TryAdd((fromKey, toKey), null);
+        }
+        else
+        {
+            _transitions.Remove((fromKey, toKey));
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving) { return; }
+        _errors.Clear();
+
+        if (string.IsNullOrWhiteSpace(_name))
+        {
+            _errors.Add("Workflow name is required.");
+        }
+
+        if (_stages.Count == 0)
+        {
+            _errors.Add("At least one stage is required.");
+        }
+
+        if (_stages.Any(s => string.IsNullOrWhiteSpace(s.Name)))
+        {
+            _errors.Add("Every stage must have a name.");
+        }
+
+        if (_errors.Count > 0)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var stageNameByKey = _stages.ToDictionary(s => s.TempKey, s => s.Name.Trim());
+            var stageRequests = _stages
+                .Select((s, index) => new SaveWorkflowStageRequest(
+                    s.Id,
+                    s.Name.Trim(),
+                    s.Category,
+                    s.Color.Trim(),
+                    index,
+                    s.WipLimit))
+                .ToList();
+
+            var transitionRequests = _transitions
+                .Where(kvp => stageNameByKey.ContainsKey(kvp.Key.FromKey) && stageNameByKey.ContainsKey(kvp.Key.ToKey))
+                .Select(kvp => new SaveWorkflowTransitionRequest(
+                    stageNameByKey[kvp.Key.FromKey],
+                    stageNameByKey[kvp.Key.ToKey],
+                    kvp.Value))
+                .ToList();
+
+            var request = new SaveWorkflowRequest(
+                _name.Trim(),
+                string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
+                _isTemplate,
+                stageRequests,
+                transitionRequests);
+
+            WorkflowDetailDto saved;
+            if (Workflow is null)
+            {
+                saved = await WorkflowService.CreateWorkflowAsync(request);
+                ToastService.ShowSuccess("Workflow created", saved.Name);
+            }
+            else
+            {
+                saved = await WorkflowService.UpdateWorkflowAsync(Workflow.Id, request);
+                ToastService.ShowSuccess("Workflow updated", saved.Name);
+            }
+
+            _loadedId = saved.Id;
+            _loadedUpdatedAt = saved.UpdatedAt;
+            LoadFromWorkflow(saved);
+
+            if (OnSaved.HasDelegate)
+            {
+                await OnSaved.InvokeAsync(saved);
+            }
+        }
+        catch (DomainValidationException ex)
+        {
+            _errors = ex.Errors.ToList();
+            ToastService.ShowError("Workflow validation failed", ex.Message);
+        }
+        catch (DomainException ex)
+        {
+            _errors = [ex.Message];
+            ToastService.ShowError("Cannot save workflow", ex.Message);
+        }
+        catch (NotFoundException ex)
+        {
+            _errors = [ex.Message];
+            ToastService.ShowError("Workflow not found", ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

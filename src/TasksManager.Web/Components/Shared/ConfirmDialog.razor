@@ -1,0 +1,97 @@
+<Modal IsOpen="IsOpen"
+       IsOpenChanged="HandleIsOpenChanged"
+       OnClose="HandleModalClosedAsync"
+       Title="@Title"
+       Size="sm"
+       Closeable="!IsBusy"
+       CloseOnBackdropClick="!IsBusy">
+    <ChildContent>
+        <p>@Message</p>
+    </ChildContent>
+    <FooterContent>
+        <button type="button"
+                class="btn btn-secondary"
+                data-testid="cancel-btn"
+                disabled="@IsBusy"
+                @onclick="HandleCancelButtonAsync">
+            @CancelText
+        </button>
+        <button type="button"
+                class="btn @(IsDanger ? "btn-danger" : "btn-primary")"
+                data-testid="confirm-btn"
+                disabled="@IsBusy"
+                @onclick="HandleConfirmAsync">
+            @(IsBusy ? "Working..." : ConfirmText)
+        </button>
+    </FooterContent>
+</Modal>
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public string Title { get; set; } = "Confirm";
+    [Parameter] public string Message { get; set; } = "Are you sure?";
+    [Parameter] public string ConfirmText { get; set; } = "Confirm";
+    [Parameter] public string CancelText { get; set; } = "Cancel";
+    [Parameter] public bool IsDanger { get; set; } = true;
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback OnConfirm { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private async Task HandleIsOpenChanged(bool open)
+    {
+        if (!open && IsBusy)
+        {
+            return;
+        }
+
+        if (IsOpenChanged.HasDelegate)
+        {
+            await IsOpenChanged.InvokeAsync(open);
+        }
+    }
+
+    private async Task HandleConfirmAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        if (OnConfirm.HasDelegate)
+        {
+            await OnConfirm.InvokeAsync();
+        }
+    }
+
+    private async Task HandleModalClosedAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        if (OnCancel.HasDelegate)
+        {
+            await OnCancel.InvokeAsync();
+        }
+    }
+
+    private async Task HandleCancelButtonAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        if (IsOpenChanged.HasDelegate)
+        {
+            await IsOpenChanged.InvokeAsync(false);
+        }
+
+        if (OnCancel.HasDelegate)
+        {
+            await OnCancel.InvokeAsync();
+        }
+    }
+}

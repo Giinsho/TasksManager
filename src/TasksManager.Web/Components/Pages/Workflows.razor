@@ -1,0 +1,267 @@
+@page "/workflows"
+@inject IWorkflowService WorkflowService
+@inject IToastService ToastService
+
+<PageTitle>Workflows — TasksManager</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Workflows</h1>
+        <p class="page-subtitle">Design stages, colors, WIP limits, allowed transitions, and export/import JSON templates.</p>
+    </div>
+    <div class="row-sm">
+        <button type="button" class="btn btn-secondary" data-testid="import-workflow-btn" @onclick="() => _importOpen = true">
+            Import JSON
+        </button>
+        <button type="button" class="btn btn-primary" data-testid="new-workflow-btn" @onclick="StartNewWorkflow">
+            + New Workflow
+        </button>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="card text-muted">Loading workflows...</div>
+}
+else
+{
+    <div class="workflow-split">
+        <aside class="stack-sm">
+            @if (_workflows.Count == 0)
+            {
+                <EmptyState Title="No workflows"
+                            Description="Create a workflow template to get started."
+                            ActionText="+ New Workflow"
+                            OnAction="StartNewWorkflow" />
+            }
+            else
+            {
+                @foreach (var wf in _workflows)
+                {
+                    var isSelected = !_creatingNew && _selectedWorkflow?.Id == wf.Id;
+                    <div class="workflow-list-item @(isSelected ? "selected" : "")"
+                         data-testid="workflow-list-item"
+                         @onclick="() => SelectWorkflowAsync(wf.Id)">
+                        <div class="row-between">
+                            <span style="font-weight: 700;">@wf.Name</span>
+                            @if (wf.IsTemplate)
+                            {
+                                <Badge Text="Template" Tone="violet" />
+                            }
+                        </div>
+
+                        <div class="text-xs text-muted">
+                            @wf.StageCount stages · @wf.TransitionCount transitions · @wf.ProjectCount project(s)
+                        </div>
+
+                        <div class="row-xs" style="margin-top: 0.25rem;" @onclick:stopPropagation="true">
+                            <button type="button" class="btn btn-secondary btn-sm" @onclick="() => CloneAsync(wf.Id)">
+                                Clone
+                            </button>
+                            <button type="button" class="btn btn-secondary btn-sm" @onclick="() => ExportAsync(wf)">
+                                Export JSON
+                            </button>
+                            <button type="button" class="btn btn-danger btn-sm" @onclick="() => PromptDelete(wf)">
+                                Delete
+                            </button>
+                        </div>
+                    </div>
+                }
+            }
+        </aside>
+
+        <section>
+            @if (_creatingNew || _selectedWorkflow is not null)
+            {
+                <WorkflowEditor Workflow="@(_creatingNew ? null : _selectedWorkflow)"
+                                OnSaved="HandleEditorSavedAsync" />
+            }
+            else
+            {
+                <EmptyState Title="Select a workflow"
+                            Description="Choose a workflow from the list to edit stages and transitions, or create a new template."
+                            ActionText="+ New Workflow"
+                            OnAction="StartNewWorkflow" />
+            }
+        </section>
+    </div>
+}
+
+<WorkflowImportModal IsOpen="_importOpen"
+                     IsOpenChanged="val => _importOpen = val"
+                     OnImported="HandleImportedAsync" />
+
+<Modal IsOpen="_exportOpen"
+       IsOpenChanged="val => _exportOpen = val"
+       Title="@($"Export Workflow: {_exportTitle}")"
+       Subtitle="Copy the JSON below or download it directly as a .json file."
+       Size="lg">
+    <ChildContent>
+        <div class="stack-sm">
+            <textarea class="textarea mono"
+                      readonly
+                      style="min-height: 280px;"
+                      data-testid="export-json-text">@_exportJson</textarea>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <a class="btn btn-primary"
+           data-testid="export-download-link"
+           href="@($"data:application/json;charset=utf-8,{Uri.EscapeDataString(_exportJson)}")"
+           download="@_exportFileName">
+            Download @_exportFileName
+        </a>
+        <button type="button" class="btn btn-secondary" @onclick="() => _exportOpen = false">Close</button>
+    </FooterContent>
+</Modal>
+
+<ConfirmDialog IsOpen="_confirmOpen"
+               IsOpenChanged="val => _confirmOpen = val"
+               Title="Delete Workflow"
+               Message="@($"Delete workflow \"{_deleteTarget?.Name}\"? Workflows assigned to projects cannot be deleted.")"
+               ConfirmText="Delete"
+               IsDanger="true"
+               IsBusy="_confirmBusy"
+               OnConfirm="DeleteAsync" />
+
+@code {
+    private bool _loading = true;
+    private IReadOnlyList<WorkflowSummaryDto> _workflows = [];
+    private WorkflowDetailDto? _selectedWorkflow;
+    private bool _creatingNew;
+
+    private bool _importOpen;
+    private bool _exportOpen;
+    private string _exportTitle = string.Empty;
+    private string _exportFileName = "workflow.json";
+    private string _exportJson = string.Empty;
+
+    private bool _confirmOpen;
+    private bool _confirmBusy;
+    private WorkflowSummaryDto? _deleteTarget;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadListAndSelectAsync(null);
+    }
+
+    private async Task LoadListAndSelectAsync(Guid? selectId)
+    {
+        _loading = true;
+        _workflows = await WorkflowService.GetWorkflowsAsync();
+        var targetId = selectId ?? _workflows.FirstOrDefault()?.Id;
+        if (targetId.HasValue)
+        {
+            _selectedWorkflow = await WorkflowService.GetWorkflowByIdAsync(targetId.Value);
+            _creatingNew = false;
+        }
+        else
+        {
+            _selectedWorkflow = null;
+            _creatingNew = true;
+        }
+        _loading = false;
+    }
+
+    private async Task SelectWorkflowAsync(Guid workflowId)
+    {
+        _creatingNew = false;
+        _selectedWorkflow = await WorkflowService.GetWorkflowByIdAsync(workflowId);
+    }
+
+    private void StartNewWorkflow()
+    {
+        _creatingNew = true;
+        _selectedWorkflow = null;
+    }
+
+    private async Task HandleEditorSavedAsync(WorkflowDetailDto saved)
+    {
+        _creatingNew = false;
+        _selectedWorkflow = saved;
+        _workflows = await WorkflowService.GetWorkflowsAsync();
+    }
+
+    private async Task HandleImportedAsync(WorkflowDetailDto imported)
+    {
+        _creatingNew = false;
+        _selectedWorkflow = imported;
+        _workflows = await WorkflowService.GetWorkflowsAsync();
+    }
+
+    private async Task CloneAsync(Guid workflowId)
+    {
+        try
+        {
+            var cloned = await WorkflowService.CloneWorkflowAsync(workflowId);
+            ToastService.ShowSuccess("Workflow cloned", cloned.Name);
+            _creatingNew = false;
+            _selectedWorkflow = cloned;
+            _workflows = await WorkflowService.GetWorkflowsAsync();
+        }
+        catch (DomainException ex)
+        {
+            ToastService.ShowError("Clone failed", ex.Message);
+        }
+        catch (NotFoundException ex)
+        {
+            ToastService.ShowError("Not found", ex.Message);
+        }
+    }
+
+    private async Task ExportAsync(WorkflowSummaryDto wf)
+    {
+        try
+        {
+            _exportJson = await WorkflowService.ExportWorkflowJsonAsync(wf.Id);
+            _exportTitle = wf.Name;
+            var safeSlug = new string(wf.Name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
+            _exportFileName = $"{(string.IsNullOrWhiteSpace(safeSlug) ? "workflow" : safeSlug)}.json";
+            _exportOpen = true;
+        }
+        catch (NotFoundException ex)
+        {
+            ToastService.ShowError("Not found", ex.Message);
+        }
+    }
+
+    private void PromptDelete(WorkflowSummaryDto wf)
+    {
+        _deleteTarget = wf;
+        _confirmOpen = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_deleteTarget is null)
+        {
+            return;
+        }
+
+        _confirmBusy = true;
+        try
+        {
+            var deletedId = _deleteTarget.Id;
+            await WorkflowService.DeleteWorkflowAsync(deletedId);
+            ToastService.ShowSuccess("Workflow deleted", _deleteTarget.Name);
+            _confirmOpen = false;
+            var nextId = _selectedWorkflow?.Id == deletedId ? (Guid?)null : _selectedWorkflow?.Id;
+            await LoadListAndSelectAsync(nextId);
+        }
+        catch (DomainException ex)
+        {
+            ToastService.ShowError("Cannot delete workflow", ex.Message);
+            _confirmOpen = false;
+        }
+        catch (NotFoundException ex)
+        {
+            ToastService.ShowError("Not found", ex.Message);
+            _confirmOpen = false;
+            await LoadListAndSelectAsync(null);
+        }
+        finally
+        {
+            _confirmBusy = false;
+        }
+    }
+}

@@ -1,0 +1,289 @@
+@implements IDisposable
+@inject IDashboardService DashboardService
+@inject NavigationManager NavigationManager
+
+<header class="topbar">
+    <div class="topbar-left">
+        <div class="search-box" @onkeydown="HandleSearchContainerKeyDown">
+            <input type="search"
+                   class="input"
+                   data-testid="global-search-input"
+                   placeholder="Search projects, tasks, people, issues..."
+                   aria-label="Global search"
+                   value="@_query"
+                   @oninput="HandleSearchInputAsync"
+                   @onkeydown="HandleSearchKeyDownAsync" />
+
+            @if (_searchOpen && _searchResult is not null)
+            {
+                <div class="search-popover" data-testid="search-results">
+                    @if (!HasAnyResults(_searchResult))
+                    {
+                        <div class="text-sm text-muted" style="padding: 0.5rem;">
+                            No matches for "@_searchResult.Query".
+                        </div>
+                    }
+                    else
+                    {
+                        @if (_searchResult.Projects.Count > 0)
+                        {
+                            <div class="search-group-title">Projects</div>
+                            @foreach (var hit in _searchResult.Projects)
+                            {
+                                <button type="button"
+                                        class="search-hit"
+                                        @onclick='() => JumpTo($"/projects/{hit.Id}")'>
+                                    <span>@hit.Title</span>
+                                    @if (!string.IsNullOrWhiteSpace(hit.BadgeText))
+                                    {
+                                        <Badge Text="@hit.BadgeText" Color="@hit.BadgeColor" />
+                                    }
+                                </button>
+                            }
+                        }
+
+                        @if (_searchResult.Tasks.Count > 0)
+                        {
+                            <div class="search-group-title">Tasks</div>
+                            @foreach (var hit in _searchResult.Tasks)
+                            {
+                                var targetUrl = hit.ProjectId.HasValue
+                                    ? $"/projects/{hit.ProjectId}?tab=tasks"
+                                    : "/projects";
+                                <button type="button"
+                                        class="search-hit"
+                                        @onclick="() => JumpTo(targetUrl)">
+                                    <div>
+                                        <div>@hit.Title</div>
+                                        @if (!string.IsNullOrWhiteSpace(hit.Subtitle))
+                                        {
+                                            <div class="text-xs text-muted">@hit.Subtitle</div>
+                                        }
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(hit.BadgeText))
+                                    {
+                                        <Badge Text="@hit.BadgeText" Color="@hit.BadgeColor" />
+                                    }
+                                </button>
+                            }
+                        }
+
+                        @if (_searchResult.People.Count > 0)
+                        {
+                            <div class="search-group-title">People</div>
+                            @foreach (var hit in _searchResult.People)
+                            {
+                                <button type="button"
+                                        class="search-hit"
+                                        @onclick='() => JumpTo("/people")'>
+                                    <div>
+                                        <div>@hit.Title</div>
+                                        @if (!string.IsNullOrWhiteSpace(hit.Subtitle))
+                                        {
+                                            <div class="text-xs text-muted">@hit.Subtitle</div>
+                                        }
+                                    </div>
+                                    <Badge Text="Person" Tone="cyan" />
+                                </button>
+                            }
+                        }
+
+                        @if (_searchResult.Issues.Count > 0)
+                        {
+                            <div class="search-group-title">Issues</div>
+                            @foreach (var hit in _searchResult.Issues)
+                            {
+                                <button type="button"
+                                        class="search-hit"
+                                        @onclick='() => JumpTo("/issues")'>
+                                    <div>
+                                        <div>@hit.Title</div>
+                                        @if (!string.IsNullOrWhiteSpace(hit.Subtitle))
+                                        {
+                                            <div class="text-xs text-muted">@hit.Subtitle</div>
+                                        }
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(hit.BadgeText))
+                                    {
+                                        <Badge Text="@hit.BadgeText" Tone="amber" />
+                                    }
+                                </button>
+                            }
+                        }
+                    }
+
+                    <div style="border-top: 1px solid var(--border); margin-top: 0.35rem; padding-top: 0.35rem; text-align: right;">
+                        <button type="button" class="btn btn-ghost btn-sm" @onclick="CloseSearch">Close</button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="topbar-right">
+        <div class="dropdown-anchor" @onkeydown="HandleMenuKeyDown">
+            <button type="button"
+                    class="btn btn-primary btn-sm"
+                    data-testid="quick-create-btn"
+                    aria-expanded="@_menuOpen"
+                    @onclick="ToggleMenu">
+                + New ▾
+            </button>
+
+            @if (_menuOpen)
+            {
+                <div class="dropdown-menu" role="menu" data-testid="quick-create-menu">
+                    <button type="button" class="dropdown-item" role="menuitem" data-testid="quick-new-project" @onclick='() => TriggerQuickCreateAsync("project")'>
+                        <span>Project</span>
+                        <span class="text-xs text-muted">Workspace</span>
+                    </button>
+                    <button type="button" class="dropdown-item" role="menuitem" data-testid="quick-new-task" @onclick='() => TriggerQuickCreateAsync("task")'>
+                        <span>Task</span>
+                        <span class="text-xs text-muted">Item</span>
+                    </button>
+                    <button type="button" class="dropdown-item" role="menuitem" data-testid="quick-new-person" @onclick='() => TriggerQuickCreateAsync("person")'>
+                        <span>Person</span>
+                        <span class="text-xs text-muted">Member</span>
+                    </button>
+                    <button type="button" class="dropdown-item" role="menuitem" data-testid="quick-new-issue" @onclick='() => TriggerQuickCreateAsync("issue")'>
+                        <span>Issue</span>
+                        <span class="text-xs text-muted">Tracker</span>
+                    </button>
+                </div>
+            }
+        </div>
+    </div>
+</header>
+
+@code {
+    [Parameter] public EventCallback<string> OnQuickCreateRequested { get; set; }
+
+    private string _query = string.Empty;
+    private GlobalSearchResultDto? _searchResult;
+    private bool _searchOpen;
+    private bool _menuOpen;
+    private long _searchSequence;
+    private CancellationTokenSource? _searchCts;
+
+    private async Task HandleSearchInputAsync(ChangeEventArgs e)
+    {
+        _query = e.Value?.ToString() ?? string.Empty;
+        await ExecuteSearchAsync(_query);
+    }
+
+    private async Task HandleSearchKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CloseSearch();
+            return;
+        }
+
+        if (e.Key == "Enter")
+        {
+            await ExecuteSearchAsync(_query);
+        }
+    }
+
+    private void HandleSearchContainerKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && _searchOpen)
+        {
+            CloseSearch();
+        }
+    }
+
+    private void HandleMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && _menuOpen)
+        {
+            _menuOpen = false;
+        }
+    }
+
+    private async Task ExecuteSearchAsync(string rawQuery)
+    {
+        var seq = ++_searchSequence;
+        ReplaceSearchCts();
+
+        if (string.IsNullOrWhiteSpace(rawQuery))
+        {
+            _searchResult = null;
+            _searchOpen = false;
+            return;
+        }
+
+        var ct = _searchCts!.Token;
+        try
+        {
+            var result = await DashboardService.SearchAsync(rawQuery.Trim(), ct: ct);
+            if (seq == _searchSequence && !string.IsNullOrWhiteSpace(_query) && !ct.IsCancellationRequested)
+            {
+                _searchResult = result;
+                _searchOpen = true;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer search query or component disposal.
+        }
+    }
+
+    private void CloseSearch()
+    {
+        ++_searchSequence;
+        CancelSearchCts();
+        _searchOpen = false;
+    }
+
+    private void JumpTo(string url)
+    {
+        ++_searchSequence;
+        CancelSearchCts();
+        _searchOpen = false;
+        _query = string.Empty;
+        NavigationManager.NavigateTo(url);
+    }
+
+    private void ToggleMenu()
+    {
+        _menuOpen = !_menuOpen;
+        if (_menuOpen)
+        {
+            CloseSearch();
+        }
+    }
+
+    private async Task TriggerQuickCreateAsync(string kind)
+    {
+        _menuOpen = false;
+        if (OnQuickCreateRequested.HasDelegate)
+        {
+            await OnQuickCreateRequested.InvokeAsync(kind);
+        }
+    }
+
+    private void ReplaceSearchCts()
+    {
+        CancelSearchCts();
+        _searchCts = new CancellationTokenSource();
+    }
+
+    private void CancelSearchCts()
+    {
+        if (_searchCts is not null)
+        {
+            _searchCts.Cancel();
+            _searchCts.Dispose();
+            _searchCts = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        CancelSearchCts();
+    }
+
+    private static bool HasAnyResults(GlobalSearchResultDto r) =>
+        r.Projects.Count > 0 || r.Tasks.Count > 0 || r.People.Count > 0 || r.Issues.Count > 0;
+}

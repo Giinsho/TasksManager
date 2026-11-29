@@ -1,0 +1,143 @@
+@page "/settings"
+@inject ISettingsService SettingsService
+@inject IToastService ToastService
+
+<PageTitle>Settings — TasksManager</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Settings</h1>
+        <p class="page-subtitle">Workspace configuration, storage diagnostics, identity mode, and demo data controls.</p>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="card text-muted">Loading workspace settings...</div>
+}
+else if (_summary is not null)
+{
+    <div class="stack-lg">
+        <div class="grid-2">
+            <section class="card stack-sm">
+                <h2 class="section-title" style="margin-bottom: 0;">Workspace &amp; Identity</h2>
+                <div class="row-between card-raised">
+                    <span class="text-muted">Active Operator</span>
+                    <span style="font-weight: 600;">@_summary.CurrentUserDisplayName</span>
+                </div>
+                <div class="row-between card-raised">
+                    <span class="text-muted">Authentication Mode</span>
+                    <Badge Text="@(_summary.IsAuthenticated ? "Local Single-User" : "Anonymous")" Tone="cyan" />
+                </div>
+                <div class="row-between card-raised">
+                    <span class="text-muted">Database Provider</span>
+                    <Badge Text="@_summary.DatabaseProvider" Tone="violet" />
+                </div>
+                <div class="alert-banner alert-info">
+                    <strong>v2 Identity Extensibility:</strong> @_summary.IdentityStatus.
+                    People in this workspace are managed domain records decoupled from login credentials;
+                    <code>ApplicationUser</code> (<span class="mono">IdentityUser</span>) is ready for multi-user ASP.NET Identity in a future release.
+                </div>
+            </section>
+
+            <section class="card stack-sm">
+                <h2 class="section-title" style="margin-bottom: 0;">Database Statistics</h2>
+                <div class="grid-2">
+                    <div class="card-raised">
+                        <div class="text-xs text-muted">Projects</div>
+                        <div style="font-size: 1.25rem; font-weight: 700;">@_summary.ProjectCount</div>
+                    </div>
+                    <div class="card-raised">
+                        <div class="text-xs text-muted">Tasks</div>
+                        <div style="font-size: 1.25rem; font-weight: 700;">@_summary.TaskCount</div>
+                    </div>
+                    <div class="card-raised">
+                        <div class="text-xs text-muted">Workflows</div>
+                        <div style="font-size: 1.25rem; font-weight: 700;">@_summary.WorkflowCount</div>
+                    </div>
+                    <div class="card-raised">
+                        <div class="text-xs text-muted">People</div>
+                        <div style="font-size: 1.25rem; font-weight: 700;">@_summary.PeopleCount</div>
+                    </div>
+                    <div class="card-raised">
+                        <div class="text-xs text-muted">Resources</div>
+                        <div style="font-size: 1.25rem; font-weight: 700;">@_summary.ResourceCount</div>
+                    </div>
+                    <div class="card-raised">
+                        <div class="text-xs text-muted">Issues</div>
+                        <div style="font-size: 1.25rem; font-weight: 700;">@_summary.IssueCount</div>
+                    </div>
+                </div>
+                <div class="row-between card-raised">
+                    <span class="text-muted">Audit ChangeLog Entries</span>
+                    <span style="font-weight: 700;">@_summary.ChangeLogCount</span>
+                </div>
+            </section>
+        </div>
+
+        <section class="card stack-sm">
+            <div class="row-between">
+                <div>
+                    <h2 class="section-title" style="margin-bottom: 0.2rem;">Demo Dataset Management</h2>
+                    <p class="text-sm text-muted" style="margin: 0;">
+                        Reset the SQLite database back to the curated demo workspace (2 workflows, 5 roles, 5 people, 3 projects, 12 tasks, tests, and issues).
+                    </p>
+                </div>
+                <button type="button"
+                        class="btn btn-danger"
+                        data-testid="reset-demo-btn"
+                        @onclick="() => _confirmResetOpen = true">
+                    Reset Demo Data
+                </button>
+            </div>
+        </section>
+    </div>
+}
+
+<ConfirmDialog IsOpen="_confirmResetOpen"
+               IsOpenChanged="val => _confirmResetOpen = val"
+               Title="Reset Demo Data"
+               Message="This will erase all current projects, tasks, workflows, people, issues, and change logs and restore the default demo dataset. Continue?"
+               ConfirmText="Reset Workspace"
+               IsDanger="true"
+               IsBusy="_resetting"
+               OnConfirm="ResetDemoDataAsync" />
+
+@code {
+    private bool _loading = true;
+    private WorkspaceSettingsSummaryDto? _summary;
+    private bool _confirmResetOpen;
+    private bool _resetting;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _summary = await SettingsService.GetSettingsSummaryAsync();
+        _loading = false;
+    }
+
+    private async Task ResetDemoDataAsync()
+    {
+        _resetting = true;
+        try
+        {
+            await SettingsService.ResetDemoDataAsync();
+            _confirmResetOpen = false;
+            ToastService.ShowSuccess("Demo data restored", "The workspace has been reset to its initial demo state.");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            ToastService.ShowError("Reset failed", ex.Message);
+        }
+        finally
+        {
+            _resetting = false;
+        }
+    }
+}

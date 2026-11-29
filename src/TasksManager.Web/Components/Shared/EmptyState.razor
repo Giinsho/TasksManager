@@ -1,0 +1,28 @@
+<div class="empty-state" data-testid="empty-state">
+    @if (IconContent is not null)
+    {
+        <div>@IconContent</div>
+    }
+    <h3 class="empty-state-title">@Title</h3>
+    @if (!string.IsNullOrWhiteSpace(Description))
+    {
+        <p class="empty-state-desc">@Description</p>
+    }
+    @if (!string.IsNullOrWhiteSpace(ActionText) && OnAction.HasDelegate)
+    {
+        <button type="button"
+                class="btn btn-primary"
+                data-testid="empty-state-action"
+                @onclick="OnAction">
+            @ActionText
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? Description { get; set; }
+    [Parameter] public string? ActionText { get; set; }
+    [Parameter] public EventCallback OnAction { get; set; }
+    [Parameter] public RenderFragment? IconContent { get; set; }
+}

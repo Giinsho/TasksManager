@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>TasksManager.Domain</RootNamespace>
+    <AssemblyName>TasksManager.Domain</AssemblyName>
+  </PropertyGroup>
+
+</Project>

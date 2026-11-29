@@ -1,0 +1,448 @@
+@inherits LayoutComponentBase
+@inject IProjectService ProjectService
+@inject ITaskService TaskService
+@inject IPeopleService PeopleService
+@inject IQualityService QualityService
+@inject IWorkflowService WorkflowService
+@inject IToastService ToastService
+@inject NavigationManager NavigationManager
+
+<div class="app-shell">
+    <SidebarNav Collapsed="_sidebarCollapsed" OnToggleCollapse="ToggleSidebar" />
+
+    <div class="main-area">
+        <TopBar OnQuickCreateRequested="OpenQuickCreateAsync" />
+
+        <main class="page-content">
+            <CascadingValue Value="_workspaceVersion" Name="WorkspaceVersion">
+                @Body
+            </CascadingValue>
+        </main>
+    </div>
+</div>
+
+<Toast />
+
+<ProjectFormModal IsOpen="_quickProjectOpen"
+                  IsOpenChanged="val => _quickProjectOpen = val"
+                  Workflows="_workflows"
+                  OnSaved="HandleQuickProjectSaved" />
+
+<Modal IsOpen="_quickTaskOpen"
+       IsOpenChanged="val => _quickTaskOpen = val"
+       Title="Quick Create Task"
+       Subtitle="Create a new task in any active or planning project."
+       Size="md"
+       Closeable="!_quickSaving"
+       CloseOnBackdropClick="!_quickSaving">
+    <ChildContent>
+        <div class="stack-md">
+            @if (_quickErrors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _quickErrors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <FormField Label="Project" ForId="qt-project" Required="true">
+                <select id="qt-project" class="select" @bind="_qtProjectId">
+                    @foreach (var p in _projects)
+                    {
+                        <option value="@p.Id">@p.Key — @p.Name</option>
+                    }
+                </select>
+            </FormField>
+
+            <FormField Label="Task Title" ForId="qt-title" Required="true">
+                <input id="qt-title" class="input" maxlength="200" placeholder="What needs to be done?" @bind="_qtTitle" />
+            </FormField>
+
+            <div class="grid-3">
+                <FormField Label="Priority" ForId="qt-priority">
+                    <select id="qt-priority" class="select" @bind="_qtPriority">
+                        @foreach (var prio in Enum.GetValues<TaskPriority>())
+                        {
+                            <option value="@prio">@prio</option>
+                        }
+                    </select>
+                </FormField>
+
+                <FormField Label="Estimate (h)" ForId="qt-estimate">
+                    <input id="qt-estimate" type="number" step="0.5" min="0" class="input" @bind="_qtEstimateHours" />
+                </FormField>
+
+                <FormField Label="Due Date" ForId="qt-due">
+                    <input id="qt-due" type="date" class="input" @bind="_qtDueDate" @bind:format="yyyy-MM-dd" />
+                </FormField>
+            </div>
+
+            <FormField Label="Description" ForId="qt-desc">
+                <textarea id="qt-desc" class="textarea" maxlength="8000" @bind="_qtDescription"></textarea>
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_quickSaving" @onclick="() => _quickTaskOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_quickSaving" @onclick="SaveQuickTaskAsync">
+            @(_quickSaving ? "Creating..." : "Create Task")
+        </button>
+    </FooterContent>
+</Modal>
+
+<Modal IsOpen="_quickPersonOpen"
+       IsOpenChanged="val => _quickPersonOpen = val"
+       Title="Quick Create Person"
+       Subtitle="Add a team member record to the workspace."
+       Size="md"
+       Closeable="!_quickSaving"
+       CloseOnBackdropClick="!_quickSaving">
+    <ChildContent>
+        <div class="stack-md">
+            @if (_quickErrors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _quickErrors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <div class="grid-2">
+                <FormField Label="Full Name" ForId="qp-name" Required="true">
+                    <input id="qp-name" class="input" maxlength="120" @bind="_qpFullName" />
+                </FormField>
+                <FormField Label="Title / Role" ForId="qp-title">
+                    <input id="qp-title" class="input" maxlength="100" @bind="_qpTitle" />
+                </FormField>
+            </div>
+
+            <div class="grid-2">
+                <FormField Label="Email" ForId="qp-email">
+                    <input id="qp-email" type="email" class="input" maxlength="200" @bind="_qpEmail" />
+                </FormField>
+                <FormField Label="Weekly Capacity (h)" ForId="qp-cap">
+                    <input id="qp-cap" type="number" step="1" min="0" class="input" @bind="_qpCapacity" />
+                </FormField>
+            </div>
+
+            <FormField Label="Avatar Color" ForId="qp-color">
+                <input id="qp-color" class="input mono" maxlength="7" style="max-width: 140px;" @bind="_qpColor" />
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_quickSaving" @onclick="() => _quickPersonOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_quickSaving" @onclick="SaveQuickPersonAsync">
+            @(_quickSaving ? "Creating..." : "Create Person")
+        </button>
+    </FooterContent>
+</Modal>
+
+<Modal IsOpen="_quickIssueOpen"
+       IsOpenChanged="val => _quickIssueOpen = val"
+       Title="Quick Log Issue"
+       Subtitle="Record an issue against a project."
+       Size="md"
+       Closeable="!_quickSaving"
+       CloseOnBackdropClick="!_quickSaving">
+    <ChildContent>
+        <div class="stack-md">
+            @if (_quickErrors.Count > 0)
+            {
+                <div class="alert-banner alert-error" role="alert">
+                    <ul style="margin: 0; padding-left: 1.15rem;">
+                        @foreach (var err in _quickErrors)
+                        {
+                            <li>@err</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <div class="grid-2">
+                <FormField Label="Project" ForId="qi-project" Required="true">
+                    <select id="qi-project" class="select" @bind="_qiProjectId">
+                        @foreach (var p in _projects)
+                        {
+                            <option value="@p.Id">@p.Key — @p.Name</option>
+                        }
+                    </select>
+                </FormField>
+                <FormField Label="Severity" ForId="qi-severity">
+                    <select id="qi-severity" class="select" @bind="_qiSeverity">
+                        @foreach (var sev in Enum.GetValues<IssueSeverity>())
+                        {
+                            <option value="@sev">@sev</option>
+                        }
+                    </select>
+                </FormField>
+            </div>
+
+            <FormField Label="Issue Title" ForId="qi-title" Required="true">
+                <input id="qi-title" class="input" maxlength="200" @bind="_qiTitle" />
+            </FormField>
+
+            <FormField Label="Source" ForId="qi-source">
+                <input id="qi-source" class="input" maxlength="120" placeholder="e.g. CI, Manual QA, Runtime" @bind="_qiSource" />
+            </FormField>
+
+            <FormField Label="Details" ForId="qi-details">
+                <textarea id="qi-details" class="textarea" maxlength="4000" @bind="_qiDetails"></textarea>
+            </FormField>
+        </div>
+    </ChildContent>
+    <FooterContent>
+        <button type="button" class="btn btn-secondary" disabled="@_quickSaving" @onclick="() => _quickIssueOpen = false">Cancel</button>
+        <button type="button" class="btn btn-primary" disabled="@_quickSaving" @onclick="SaveQuickIssueAsync">
+            @(_quickSaving ? "Logging..." : "Log Issue")
+        </button>
+    </FooterContent>
+</Modal>
+
+<div id="blazor-error-ui" data-nosnippet>
+    <span>An unhandled error has occurred. <a href="." class="reload">Reload</a></span>
+    <button type="button" class="dismiss" aria-label="Dismiss">✕</button>
+</div>
+
+@code {
+    private bool _sidebarCollapsed;
+    private int _workspaceVersion;
+
+    private IReadOnlyList<WorkflowSummaryDto> _workflows = [];
+    private IReadOnlyList<ProjectCardDto> _projects = [];
+
+    private bool _quickProjectOpen;
+    private bool _quickTaskOpen;
+    private bool _quickPersonOpen;
+    private bool _quickIssueOpen;
+    private bool _quickSaving;
+    private List<string> _quickErrors = [];
+
+    // Quick Task fields
+    private Guid _qtProjectId;
+    private string _qtTitle = string.Empty;
+    private TaskPriority _qtPriority = TaskPriority.Medium;
+    private decimal? _qtEstimateHours;
+    private DateTime? _qtDueDate;
+    private string? _qtDescription;
+
+    // Quick Person fields
+    private string _qpFullName = string.Empty;
+    private string? _qpTitle;
+    private string? _qpEmail;
+    private decimal _qpCapacity = 40m;
+    private string _qpColor = "#22d3ee";
+
+    // Quick Issue fields
+    private Guid _qiProjectId;
+    private IssueSeverity _qiSeverity = IssueSeverity.Warning;
+    private string _qiTitle = string.Empty;
+    private string? _qiSource;
+    private string? _qiDetails;
+
+    private void ToggleSidebar()
+    {
+        _sidebarCollapsed = !_sidebarCollapsed;
+    }
+
+    private async Task OpenQuickCreateAsync(string kind)
+    {
+        _quickErrors.Clear();
+        switch (kind)
+        {
+            case "project":
+                _workflows = await WorkflowService.GetWorkflowsAsync();
+                _quickProjectOpen = true;
+                break;
+
+            case "task":
+                _projects = await ProjectService.GetProjectsAsync();
+                _qtProjectId = _projects.FirstOrDefault()?.Id ?? Guid.Empty;
+                _qtTitle = string.Empty;
+                _qtPriority = TaskPriority.Medium;
+                _qtEstimateHours = null;
+                _qtDueDate = null;
+                _qtDescription = null;
+                _quickTaskOpen = true;
+                break;
+
+            case "person":
+                _qpFullName = string.Empty;
+                _qpTitle = null;
+                _qpEmail = null;
+                _qpCapacity = 40m;
+                _qpColor = "#22d3ee";
+                _quickPersonOpen = true;
+                break;
+
+            case "issue":
+                _projects = await ProjectService.GetProjectsAsync();
+                _qiProjectId = _projects.FirstOrDefault()?.Id ?? Guid.Empty;
+                _qiSeverity = IssueSeverity.Warning;
+                _qiTitle = string.Empty;
+                _qiSource = null;
+                _qiDetails = null;
+                _quickIssueOpen = true;
+                break;
+        }
+    }
+
+    private void HandleQuickProjectSaved(ProjectDetailDto project)
+    {
+        _workspaceVersion++;
+        NavigationManager.NavigateTo($"/projects/{project.Id}");
+    }
+
+    private async Task SaveQuickTaskAsync()
+    {
+        if (_quickSaving) { return; }
+        _quickErrors.Clear();
+        if (_qtProjectId == Guid.Empty)
+        {
+            _quickErrors.Add("Please select a project.");
+        }
+        if (string.IsNullOrWhiteSpace(_qtTitle))
+        {
+            _quickErrors.Add("Task title is required.");
+        }
+        if (_quickErrors.Count > 0)
+        {
+            return;
+        }
+
+        _quickSaving = true;
+        try
+        {
+            var dueUtc = _qtDueDate.HasValue ? DateTime.SpecifyKind(_qtDueDate.Value.Date, DateTimeKind.Utc) : (DateTime?)null;
+            var task = await TaskService.CreateTaskAsync(
+                _qtProjectId,
+                new CreateTaskRequest(
+                    _qtTitle.Trim(),
+                    Priority: _qtPriority,
+                    Description: string.IsNullOrWhiteSpace(_qtDescription) ? null : _qtDescription.Trim(),
+                    EstimateHours: _qtEstimateHours,
+                    DueDate: dueUtc));
+
+            _quickTaskOpen = false;
+            _workspaceVersion++;
+            ToastService.ShowSuccess("Task created", task.Title);
+            NavigationManager.NavigateTo($"/projects/{_qtProjectId}?tab=tasks");
+        }
+        catch (DomainValidationException ex)
+        {
+            _quickErrors = ex.Errors.ToList();
+        }
+        catch (DomainException ex)
+        {
+            _quickErrors = [ex.Message];
+        }
+        catch (NotFoundException ex)
+        {
+            _quickErrors = [ex.Message];
+        }
+        finally
+        {
+            _quickSaving = false;
+        }
+    }
+
+    private async Task SaveQuickPersonAsync()
+    {
+        if (_quickSaving) { return; }
+        _quickErrors.Clear();
+        if (string.IsNullOrWhiteSpace(_qpFullName))
+        {
+            _quickErrors.Add("Full name is required.");
+            return;
+        }
+
+        _quickSaving = true;
+        try
+        {
+            var person = await PeopleService.CreatePersonAsync(
+                new SavePersonRequest(
+                    _qpFullName.Trim(),
+                    string.IsNullOrWhiteSpace(_qpEmail) ? null : _qpEmail.Trim(),
+                    string.IsNullOrWhiteSpace(_qpTitle) ? null : _qpTitle.Trim(),
+                    _qpColor.Trim(),
+                    _qpCapacity,
+                    true));
+
+            _quickPersonOpen = false;
+            _workspaceVersion++;
+            ToastService.ShowSuccess("Person created", person.FullName);
+            NavigationManager.NavigateTo("/people");
+        }
+        catch (DomainValidationException ex)
+        {
+            _quickErrors = ex.Errors.ToList();
+        }
+        catch (DomainException ex)
+        {
+            _quickErrors = [ex.Message];
+        }
+        finally
+        {
+            _quickSaving = false;
+        }
+    }
+
+    private async Task SaveQuickIssueAsync()
+    {
+        if (_quickSaving) { return; }
+        _quickErrors.Clear();
+        if (_qiProjectId == Guid.Empty)
+        {
+            _quickErrors.Add("Please select a project.");
+        }
+        if (string.IsNullOrWhiteSpace(_qiTitle))
+        {
+            _quickErrors.Add("Issue title is required.");
+        }
+        if (_quickErrors.Count > 0)
+        {
+            return;
+        }
+
+        _quickSaving = true;
+        try
+        {
+            var issue = await QualityService.CreateIssueAsync(
+                _qiProjectId,
+                new SaveIssueEntryRequest(
+                    _qiSeverity,
+                    _qiTitle.Trim(),
+                    string.IsNullOrWhiteSpace(_qiDetails) ? null : _qiDetails.Trim(),
+                    string.IsNullOrWhiteSpace(_qiSource) ? null : _qiSource.Trim()));
+
+            _quickIssueOpen = false;
+            _workspaceVersion++;
+            ToastService.ShowSuccess("Issue logged", issue.Title);
+            NavigationManager.NavigateTo("/issues");
+        }
+        catch (DomainValidationException ex)
+        {
+            _quickErrors = ex.Errors.ToList();
+        }
+        catch (DomainException ex)
+        {
+            _quickErrors = [ex.Message];
+        }
+        catch (NotFoundException ex)
+        {
+            _quickErrors = [ex.Message];
+        }
+        finally
+        {
+            _quickSaving = false;
+        }
+    }
+}
